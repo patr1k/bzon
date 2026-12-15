@@ -313,7 +313,12 @@ typedef struct bzon_encode_opts {
  * Errors: BZON_E_TYPE (value doesn't match the schema: wrong kind, unknown or missing
  * key, unknown enum value, wrong length, invalid UTF-8 or base64), BZON_E_RANGE (number
  * doesn't fit), BZON_E_LIMIT (too deep or too large), BZON_E_UNSUPPORTED
- * (BZON_ENC_COMPRESS: not available yet), BZON_E_NOMEM, BZON_E_ARG. */
+ * (BZON_ENC_COMPRESS in a build without zlib), BZON_E_ZLIB, BZON_E_NOMEM, BZON_E_ARG.
+ *
+ * Values of `compress` fields are deflated one by one and stored compressed only when
+ * that is smaller (even at W = 5); values under 16 bytes are always stored. Inside a
+ * BZON_ENC_COMPRESS container they are always stored (SPEC §6.3). Without zlib,
+ * everything is stored, which is still valid. */
 bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
                         const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
 
@@ -340,7 +345,9 @@ bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len
 /* ------------------------------------------------------------------------ */
 
 typedef struct bzon_decode_opts {
-    uint64_t max_uncompressed_size;  /* 0 = 1 GiB; protects against zip bombs */
+    uint64_t max_uncompressed_size;  /* 0 = 1 GiB: limits a compressed container's data
+                                        section, each compressed value, and the total
+                                        inflated by one decode; protects against zip bombs */
     uint32_t max_depth;              /* 0 = BZON_DEFAULT_MAX_DEPTH; at most BZON_MAX_DEPTH_LIMIT */
     bool     verify_checksum;        /* check the CRC-32 trailer at open (reads the whole file) */
     bool     validate;               /* full structural validation at open; implies verify_checksum */
@@ -350,9 +357,12 @@ typedef struct bzon_decode_opts {
 typedef struct bzon_reader bzon_reader;
 
 /* Open a container. Without validation this checks the header and the root's bounds
- * only: O(1). `data` is read in place and must outlive the reader.
+ * only: O(1). A stored container is read in place, so `data` must outlive the reader; a
+ * compressed one (Z=1) is inflated into memory the reader owns. Error offsets in a
+ * compressed container count as if it were stored: header, then the inflated data.
  * Errors: BZON_E_FORMAT, BZON_E_VERSION, BZON_E_ALMANAC_MISMATCH, BZON_E_CHECKSUM,
- * BZON_E_UNSUPPORTED (compressed container: not available yet), BZON_E_LIMIT,
+ * BZON_E_UNSUPPORTED (compressed container in a build without zlib), BZON_E_ZLIB,
+ * BZON_E_LIMIT,
  * BZON_E_NOMEM, BZON_E_ARG. */
 bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
                              const bzon_decode_opts *opts, const bzon_allocator *alloc,

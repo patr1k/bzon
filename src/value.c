@@ -88,6 +88,18 @@ static bzon_value *new_bytes(bzon_doc *d, bzon_kind kind, const void *p, size_t 
     return v;
 }
 
+bzon_value *bzv_new_bytes(bzon_doc *d, bzon_kind kind, size_t len, uint8_t **buf) {
+    if (len == SIZE_MAX) { d->failed = true; return NULL; }
+    bzon_value *v = new_value(d, kind);
+    char *p = v ? (char *)doc_alloc(d, len + 1) : NULL;
+    if (!p) return NULL;
+    p[len] = '\0';
+    v->u.str.p = p;
+    v->u.str.len = len;
+    *buf = (uint8_t *)p;
+    return v;
+}
+
 bzon_value *bzon_new_string(bzon_doc *d, const char *s, size_t len) {
     return new_bytes(d, BZON_KIND_STRING, s, len);
 }

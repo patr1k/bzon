@@ -19,6 +19,7 @@ typedef struct walker {
     bzon_error        *err;
     bzon_status        status;
     bool               utf8;     /* check that strings are UTF-8 */
+    uint64_t           inflated; /* bytes inflated so far, against max_uncompressed_size */
 } walker;
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -140,6 +141,57 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
     return true;
 }
 
+/* A string or blob, inflating it if it is stored compressed (SPEC §6.3). */
+static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzon_value **out) {
+    const bzal_node *t = cur_node(c);
+    bool is_string = t->type == BZON_STRING;
+    bzon_kind kind = is_string ? BZON_KIND_STRING : BZON_KIND_BLOB;
+    const uint8_t *p;
+    uint64_t n, usize;
+    bool compressed;
+    const char *why = "";
+    if (!check(k, f, c, rd_bytes(c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), why))
+        return false;
+
+    uint8_t *tmp = NULL;          /* inflated bytes when not building a tree */
+    bzon_value *v = NULL;
+    if (compressed) {
+        if (usize > k->r->max_usize - k->inflated || usize > SIZE_MAX - 1)
+            return wfail(k, f, c, BZON_E_LIMIT, "compressed values exceed max_uncompressed_size");
+        k->inflated += usize;
+        uint8_t *dst;
+        if (k->mode == WALK_TREE) {
+            v = bzv_new_bytes(k->doc, kind, (size_t)usize, &dst);
+            if (!made(k, v, out)) return false;
+        } else {
+            const bzon_allocator *al = &k->r->alloc;
+            dst = tmp = (uint8_t *)al->alloc(al->ctx, (size_t)usize + 1);
+            if (!tmp) return made(k, NULL, out);
+        }
+        bzon_status st = rd_inflate(k->r, p, n, dst, usize, &why);
+        if (st != BZON_OK) {
+            if (tmp) k->r->alloc.free(k->r->alloc.ctx, tmp, (size_t)usize + 1);
+            if (st == BZON_E_ZLIB) return wfail(k, f, c, st, "zlib stream of a value is corrupt");
+            return check(k, f, c, st, why);
+        }
+        p = dst;
+        n = usize;
+    }
+    bool ok = true;
+    if (is_string && k->utf8 && !bzon_utf8_valid(p, (size_t)n)) {
+        ok = wfail(k, f, c, BZON_E_FORMAT, "malformed container: string is not valid UTF-8");
+    } else if (k->mode == WALK_JSON) {
+        if (is_string) json_string(k->jw, (const char *)p, (size_t)n);
+        else json_base64(k->jw, p, (size_t)n);
+    } else if (k->mode == WALK_TREE && !v) {
+        ok = made(k, is_string ? bzon_new_string(k->doc, (const char *)p, (size_t)n)
+                               : bzon_new_blob(k->doc, p, (size_t)n), out);
+    }
+    if (tmp) k->r->alloc.free(k->r->alloc.ctx, tmp, (size_t)usize + 1);
+    if (!ok) *out = NULL;
+    return ok;
+}
+
 static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, bzon_value **out) {
     *out = NULL;
     bool tree = k->mode == WALK_TREE, json = k->mode == WALK_JSON;
@@ -192,24 +244,8 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
         return !tree || made(k, bzon_new_string(k->doc, name, len), out);
     }
     case BZON_STRING:
-    case BZON_BLOB: {
-        const uint8_t *p;
-        uint64_t n, usize;
-        bool compressed;
-        const char *why = "";
-        if (!check(k, f, &c, rd_bytes(&c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), why))
-            return false;
-        if (compressed)
-            return wfail(k, f, &c, BZON_E_UNSUPPORTED, "compressed values are not supported yet");
-        if (t->type == BZON_STRING) {
-            if (k->utf8 && !bzon_utf8_valid(p, (size_t)n))
-                return wfail(k, f, &c, BZON_E_FORMAT, "malformed container: string is not valid UTF-8");
-            if (json) json_string(k->jw, (const char *)p, (size_t)n);
-            return !tree || made(k, bzon_new_string(k->doc, (const char *)p, (size_t)n), out);
-        }
-        if (json) json_base64(k->jw, p, (size_t)n);
-        return !tree || made(k, bzon_new_blob(k->doc, p, (size_t)n), out);
-    }
+    case BZON_BLOB:
+        return walk_bytes(k, f, &c, out);
     case BZON_ARRAY:
     case BZON_OBJECT:
         if (depth >= k->r->max_depth)
@@ -227,7 +263,7 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
 /* ------------------------------------------------------------------------ */
 
 bzon_status rd_validate(bzon_cursor c, bzon_error *err) {
-    walker k = { c.reader, WALK_CHECK, NULL, NULL, err, BZON_OK, c.reader->validate_utf8 };
+    walker k = { c.reader, WALK_CHECK, NULL, NULL, err, BZON_OK, c.reader->validate_utf8, 0 };
     bzon_value *v;
     walk(&k, NULL, c, 0, &v);
     return k.status;
@@ -236,7 +272,7 @@ bzon_status rd_validate(bzon_cursor c, bzon_error *err) {
 bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out) {
     if (out) *out = NULL;
     if (!c.reader || !c.schema || !doc || !out) return BZON_E_ARG;
-    walker k = { c.reader, WALK_TREE, doc, NULL, NULL, BZON_OK, c.reader->validate_utf8 };
+    walker k = { c.reader, WALK_TREE, doc, NULL, NULL, BZON_OK, c.reader->validate_utf8, 0 };
     walk(&k, NULL, c, 0, out);
     if (k.status != BZON_OK) *out = NULL;
     return k.status;
@@ -274,7 +310,7 @@ bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
         bzon_set_error(err, BZON_E_NOMEM, NULL, "out of memory");
         return BZON_E_NOMEM;
     }
-    walker k = { r, WALK_TREE, doc, NULL, err, BZON_OK, utf8 };
+    walker k = { r, WALK_TREE, doc, NULL, err, BZON_OK, utf8, 0 };
     bzon_value *root;
     walk(&k, NULL, r->root, 0, &root);
     bzon_reader_close(r);
@@ -302,7 +338,7 @@ bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t siz
     size_t before = out->size;
     json_writer jw;
     json_writer_init(&jw, out, (json_flags & BZON_JSON_PRETTY) != 0);
-    walker k = { r, WALK_JSON, NULL, &jw, err, BZON_OK, utf8 };
+    walker k = { r, WALK_JSON, NULL, &jw, err, BZON_OK, utf8, 0 };
     bzon_value *unused;
     walk(&k, NULL, r->root, 0, &unused);
     json_finish(&jw);

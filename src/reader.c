@@ -4,6 +4,7 @@
  * the lookup itself; full checking is the walker's job (decode.c).
  */
 #include "reader.h"
+#include "compress.h"
 
 #include <stdio.h>
 
@@ -191,6 +192,12 @@ bzon_status rd_bytes(const bzon_cursor *c, bzon_type type, const uint8_t **data,
     return BZON_OK;
 }
 
+bzon_status rd_inflate(const bzon_reader *r, const uint8_t *src, uint64_t len, uint8_t *dst,
+                       uint64_t usize, const char **why) {
+    if (usize > r->max_usize) return BZON_E_LIMIT;
+    return bz_inflate(src, (size_t)len, dst, (size_t)usize, &r->alloc, why);
+}
+
 uint32_t rd_required_count(const bzon_almanac *a, const bzal_node *t) {
     const bzal_prop *p = bzal_props(a, t);
     uint32_t n = 0;
@@ -208,6 +215,12 @@ static bzon_status open_fail(bzon_error *err, bzon_status st, uint64_t offset, c
     return st;
 }
 
+static bzon_status open_fail2(uint8_t *owned, size_t owned_size, const bzon_allocator *al,
+                              bzon_error *err, bzon_status st, uint64_t offset, const char *msg) {
+    if (owned) al->free(al->ctx, owned, owned_size);
+    return open_fail(err, st, offset, msg);
+}
+
 bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
                              const bzon_decode_opts *opts, const bzon_allocator *alloc,
                              bzon_reader **out, bzon_error *err) {
@@ -223,6 +236,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     if (!o.max_depth) o.max_depth = BZON_DEFAULT_MAX_DEPTH;
     if (o.validate_utf8) o.validate = true;
     if (o.validate) o.verify_checksum = true;
+    if (!o.max_uncompressed_size) o.max_uncompressed_size = UINT64_C(1) << 30;
 
     const uint8_t *b = (const uint8_t *)data;
     if (size < HEADER_SIZE) return open_fail(err, BZON_E_FORMAT, 0, "container is shorter than its header");
@@ -246,9 +260,35 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     }
     if (iw != bzon_almanac_id_width(a))
         return open_fail(err, BZON_E_ALMANAC_MISMATCH, 5, "identifier width does not match the almanac");
-    if (z) return open_fail(err, BZON_E_UNSUPPORTED, 5, "compressed containers are not supported yet");
+    if (z && !bz_have_zlib())
+        return open_fail(err, BZON_E_UNSUPPORTED, 5, "compressed container, but this build has no zlib");
 
     size_t dsize = size - HEADER_SIZE;
+    uint8_t *owned = NULL;
+    size_t owned_size = 0;
+    if (z) {
+        /* Inflate the data section behind a copy of the header, so that offsets in
+         * error messages read as if the container had been stored. */
+        if (dsize < w) return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "uncompressed size is truncated");
+        uint64_t usize = bzon_get_le(b + HEADER_SIZE, w);
+        if (usize > o.max_uncompressed_size || usize > SIZE_MAX - HEADER_SIZE)
+            return open_fail(err, BZON_E_LIMIT, HEADER_SIZE, "uncompressed size exceeds max_uncompressed_size");
+        owned_size = HEADER_SIZE + (size_t)usize;
+        owned = (uint8_t *)al->alloc(al->ctx, owned_size);
+        if (!owned) return open_fail(err, BZON_E_NOMEM, 0, "out of memory");
+        memcpy(owned, b, HEADER_SIZE);
+        const char *zwhy = "";
+        bzon_status zs = bz_inflate(b + HEADER_SIZE + w, dsize - w, owned + HEADER_SIZE, (size_t)usize,
+                                    al, &zwhy);
+        if (zs != BZON_OK) {
+            al->free(al->ctx, owned, owned_size);
+            return open_fail(err, zs, HEADER_SIZE + w,
+                             zs == BZON_E_ZLIB ? "zlib stream is corrupt" :
+                             zs == BZON_E_FORMAT ? zwhy : "out of memory");
+        }
+        b = owned;
+        dsize = (size_t)usize;
+    }
     if (crc) {
         if (dsize < 4) return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "checksum trailer is missing");
         dsize -= 4;
@@ -267,21 +307,24 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     tmp.w = w;
     tmp.iw = iw;
     tmp.max_depth = o.max_depth;
+    tmp.owned = owned;
+    tmp.owned_size = owned_size;
+    tmp.max_usize = o.max_uncompressed_size;
     tmp.validate_utf8 = o.validate_utf8;
 
-    if (dsize < iw) return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "data section is truncated");
+    if (dsize < iw) return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, HEADER_SIZE, "data section is truncated");
     if (bzon_get_le(tmp.data, iw) != 0)
-        return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "root identifier is not 0");
+        return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, HEADER_SIZE, "root identifier is not 0");
     const char *why = "malformed root value";
     const uint8_t *next;
     bzon_status st = rd_value(&tmp, bzal_node_at(a, bzal_header(a)->root), tmp.data + iw,
                               tmp.data + dsize, true, &tmp.root, &next, &why);
-    if (st != BZON_OK) return open_fail(err, st, HEADER_SIZE + iw, why);
+    if (st != BZON_OK) return open_fail2(owned, owned_size, al, err, st, HEADER_SIZE + iw, why);
     if (next != tmp.data + dsize)
-        return open_fail(err, BZON_E_FORMAT, (uint64_t)(next - b), "trailing bytes after the root value");
+        return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, (uint64_t)(next - b), "trailing bytes after the root value");
 
     bzon_reader *r = (bzon_reader *)al->alloc(al->ctx, sizeof *r);
-    if (!r) return open_fail(err, BZON_E_NOMEM, 0, "out of memory");
+    if (!r) return open_fail2(owned, owned_size, al, err, BZON_E_NOMEM, 0, "out of memory");
     *r = tmp;
     r->root.reader = r;
     if (o.validate) {
@@ -296,7 +339,9 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
 }
 
 void bzon_reader_close(bzon_reader *r) {
-    if (r) r->alloc.free(r->alloc.ctx, r, sizeof *r);
+    if (!r) return;
+    if (r->owned) r->alloc.free(r->alloc.ctx, r->owned, r->owned_size);
+    r->alloc.free(r->alloc.ctx, r, sizeof *r);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -587,8 +632,9 @@ bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size) {
     bool compressed;
     bzon_status st = any_bytes(&c, &p, &n, &usize, &compressed);
     if (st != BZON_OK) return st;
-    if (compressed) return BZON_E_UNSUPPORTED;   /* inflating arrives with zlib support */
-    if (dst_size < n || (!dst && n)) return BZON_E_ARG;
+    if (dst_size < usize || (!dst && usize)) return BZON_E_ARG;
+    const char *why;
+    if (compressed) return rd_inflate(c.reader, p, n, (uint8_t *)dst, usize, &why);
     if (n) memcpy(dst, p, (size_t)n);
     return BZON_OK;
 }
@@ -602,15 +648,21 @@ bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len) {
     bool compressed;
     bzon_status st = any_bytes(&c, &p, &n, &usize, &compressed);
     if (st != BZON_OK) return st;
-    if (compressed) return BZON_E_UNSUPPORTED;
-    if (n) {
+    if (usize > c.reader->max_usize || usize > SIZE_MAX) return BZON_E_LIMIT;
+    if (usize) {
         const bzon_allocator *al = &c.reader->alloc;
-        void *m = al->alloc(al->ctx, (size_t)n);
+        void *m = al->alloc(al->ctx, (size_t)usize);
         if (!m) return BZON_E_NOMEM;
-        memcpy(m, p, (size_t)n);
+        const char *why;
+        st = compressed ? rd_inflate(c.reader, p, n, (uint8_t *)m, usize, &why) : BZON_OK;
+        if (st != BZON_OK) {
+            al->free(al->ctx, m, (size_t)usize);
+            return st;
+        }
+        if (!compressed) memcpy(m, p, (size_t)n);
         *out = m;
     }
-    if (len) *len = (size_t)n;
+    if (len) *len = (size_t)usize;
     return BZON_OK;
 }
 

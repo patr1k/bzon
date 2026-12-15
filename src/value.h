@@ -46,6 +46,10 @@ bzon_status bzv_object_set(bzon_value *obj, const char *key, size_t len, bzon_va
 /* Member index of `key[0..len)`, or -1. */
 long bzv_object_find(const bzon_value *obj, const char *key, size_t len);
 
+/* A STRING or BLOB value of `len` bytes whose contents the caller fills in through
+ * *buf (NUL-terminated after them). NULL on allocation failure (doc marked failed). */
+bzon_value *bzv_new_bytes(bzon_doc *d, bzon_kind kind, size_t len, uint8_t **buf);
+
 /* Build a value tree from a parsed JSON document. Integers that fit int64 become INT,
  * larger ones UINT, everything else FLOAT. Errors: BZON_E_NOMEM (doc marked failed) or
  * BZON_E_RANGE for a number beyond the range of double, with err->offset set. */

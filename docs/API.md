@@ -214,7 +214,8 @@ This is the main reading API. Opening a stored (uncompressed) container is O(1) 
 
 ```c
 typedef struct bzon_decode_opts {    /* zero fields mean the defaults */
-    uint64_t max_uncompressed_size;  /* default 1 GiB; protects against zip bombs */
+    uint64_t max_uncompressed_size;  /* default 1 GiB, for a compressed container's data section,
+                                        each compressed value, and the total inflated by one decode */
     uint32_t max_depth;              /* default 256, at most 4096; bounds recursion on recursive almanacs */
     bool     verify_checksum;        /* check the CRC-32 trailer at open, if present (reads the whole file) */
     bool     validate;               /* full structural validation at open (SPEC §10); implies verify_checksum */
@@ -224,7 +225,8 @@ typedef struct bzon_decode_opts {    /* zero fields mean the defaults */
 typedef struct bzon_reader bzon_reader;
 
 /* Stored containers are read in place: `data` must outlive the reader.
- * Compressed containers are inflated into a buffer the reader owns. */
+ * Compressed containers are inflated into a buffer the reader owns; error offsets then
+ * count as if the container were stored (header, then the inflated data section). */
 bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
                              const bzon_decode_opts *opts, const bzon_allocator *alloc,
                              bzon_reader **out, bzon_error *err);
@@ -394,8 +396,9 @@ typedef struct bzon_encode_opts {
     uint32_t max_depth;  /* nesting of arrays and objects; 0 = 256, at most 4096 */
 } bzon_encode_opts;      /* NULL = defaults (no compression) */
 
-/* Values of `compress` fields are deflated first (and kept raw if that doesn't
- * shrink them); then sizes are computed bottom-up to pick the minimal W (SPEC §5.2),
+/* Values of `compress` fields are deflated first, and kept raw unless that saves bytes
+ * even at W = 5 (values under 16 bytes are always raw; so is every value inside a
+ * BZON_ENC_COMPRESS container); then sizes are computed bottom-up to pick the minimal W (SPEC §5.2),
  * then everything is written. A CRC-32 trailer is added unless BZON_ENC_COMPRESS or
  * BZON_ENC_NO_CHECKSUM is set. Output is appended to `out`. */
 bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,

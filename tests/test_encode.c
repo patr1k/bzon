@@ -474,7 +474,11 @@ static void test_tree_errors(void) {
     bad = (bzon_encode_opts){ 0, -1, BZON_MAX_DEPTH_LIMIT + 1 };
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_ARG);
     bad = (bzon_encode_opts){ BZON_ENC_COMPRESS, -1, 0 };
+#ifdef BZON_HAVE_ZLIB
+    CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_TYPE);   /* the unknown key */
+#else
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_UNSUPPORTED);
+#endif
     CHECK_EQ(bzon_encode_json(a, NULL, 3, NULL, &out, &e), BZON_E_ARG);
     CHECK_EQ(bzon_encode(a, o, NULL, &out, NULL), BZON_E_TYPE);   /* err may be NULL */
 

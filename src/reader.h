@@ -7,7 +7,12 @@
 struct bzon_reader {
     const bzon_almanac *a;
     bzon_allocator      alloc;
-    const uint8_t      *base;        /* start of the container (for error offsets) */
+    const uint8_t      *base;        /* start of the container (for error offsets); for a
+                                        compressed container, a copy of the header
+                                        followed by the inflated data section */
+    uint8_t            *owned;       /* that buffer, if compressed */
+    size_t              owned_size;
+    uint64_t            max_usize;   /* max_uncompressed_size */
     const uint8_t      *data;        /* data section */
     size_t              data_size;
     unsigned            w;           /* offset width W */
@@ -56,6 +61,12 @@ bzon_status rd_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, con
  * *compressed is set and *data, *len are the zlib stream; *usize is the uncompressed size. */
 bzon_status rd_bytes(const bzon_cursor *c, bzon_type type, const uint8_t **data, uint64_t *len,
                      uint64_t *usize, bool *compressed, const char **why);
+
+/* Inflate a compressed string or blob (from rd_bytes) into dst[0..usize).
+ * Errors: BZON_E_LIMIT (usize above max_uncompressed_size), BZON_E_ZLIB, BZON_E_FORMAT
+ * (size mismatch), BZON_E_NOMEM, BZON_E_UNSUPPORTED (no zlib). */
+bzon_status rd_inflate(const bzon_reader *r, const uint8_t *src, uint64_t len, uint8_t *dst,
+                       uint64_t usize, const char **why);
 
 /* Check the whole subtree at c (SPEC §10), as bzon_decode does. (decode.c) */
 bzon_status rd_validate(bzon_cursor c, bzon_error *err);

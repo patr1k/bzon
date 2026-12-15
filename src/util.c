@@ -26,6 +26,7 @@ uint16_t bzon_almanac_id_from_string(const char *s, size_t len) {
 /* can take over when the library is built with zlib.                        */
 /* ------------------------------------------------------------------------ */
 
+#ifndef BZON_HAVE_ZLIB
 static const uint32_t crc_table[256] = {
     0x00000000u, 0x77073096u, 0xee0e612cu, 0x990951bau, 0x076dc419u, 0x706af48fu,
     0xe963a535u, 0x9e6495a3u, 0x0edb8832u, 0x79dcb8a4u, 0xe0d5e91eu, 0x97d2d988u,
@@ -71,12 +72,28 @@ static const uint32_t crc_table[256] = {
     0x54de5729u, 0x23d967bfu, 0xb3667a2eu, 0xc4614ab8u, 0x5d681b02u, 0x2a6f2b94u,
     0xb40bbe37u, 0xc30c8ea1u, 0x5a05df1bu, 0x2d02ef8du
 };
+#endif
+
+#ifdef BZON_HAVE_ZLIB
+#include <zlib.h>
+#endif
 
 uint32_t bzon_crc32(uint32_t crc, const void *data, size_t len) {
     const unsigned char *p = (const unsigned char *)data;
+#ifdef BZON_HAVE_ZLIB
+    /* zlib's implementation is several times faster; the result is identical. */
+    while (len) {
+        uInt n = len > (1u << 30) ? (1u << 30) : (uInt)len;
+        crc = (uint32_t)crc32(crc, p, n);
+        p += n;
+        len -= n;
+    }
+    return crc;
+#else
     uint32_t c = ~crc;
     while (len--) c = crc_table[(c ^ *p++) & 0xFF] ^ (c >> 8);
     return ~c;
+#endif
 }
 
 /* ------------------------------------------------------------------------ */

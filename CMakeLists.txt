@@ -12,6 +12,7 @@ endif()
 
 option(BZON_BUILD_TESTS "Build the libbzon test suite" ${BZON_IS_TOP_LEVEL})
 option(BZON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${BZON_IS_TOP_LEVEL})
+option(BZON_WITH_ZLIB "Use zlib for compressed containers and values" ON)
 option(BZON_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 if(BZON_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -45,6 +46,7 @@ add_library(bzon
     src/almanac_bin.c
     src/almanac_desc.c
     src/almanac_json.c
+    src/compress.c
     src/decode.c
     src/encode.c
     src/json.c
@@ -58,6 +60,12 @@ target_include_directories(bzon
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(bzon PRIVATE $<BUILD_INTERFACE:bzon_options>)
 set_target_properties(bzon PROPERTIES C_EXTENSIONS OFF)
+if(BZON_WITH_ZLIB)
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(bzon PRIVATE ZLIB::ZLIB)
+    # Public so that tests (and the tools) can tell which build they are testing.
+    target_compile_definitions(bzon PUBLIC BZON_HAVE_ZLIB=1)
+endif()
 
 if(BZON_BUILD_TESTS)
     enable_testing()

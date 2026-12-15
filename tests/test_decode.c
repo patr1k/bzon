@@ -553,7 +553,11 @@ static void test_header(void) {
     CHECK_EQ(open_status(a, MUT(3, 2), n, true, &e), BZON_E_ALMANAC_MISMATCH);
     CHECK_STR(e.message, "container is for almanac ID 0x0002, not 0x0001");
     CHECK_EQ(open_status(a, MUT(5, 0x18), n, true, &e), BZON_E_ALMANAC_MISMATCH);
+#ifdef BZON_HAVE_ZLIB
+    CHECK_EQ(open_status(a, MUT(5, 0x01), n, true, &e), BZON_E_ZLIB);   /* not a zlib stream */
+#else
     CHECK_EQ(open_status(a, MUT(5, 0x01), n, true, &e), BZON_E_UNSUPPORTED);
+#endif
     CHECK_EQ(open_status(a, MUT(5, 0x11), n, true, &e), BZON_E_FORMAT);
     /* A wrong CRC is only noticed when asked for. */
     CHECK_EQ(open_status(a, MUT(41, 0), n, true, &e), BZON_E_CHECKSUM);
