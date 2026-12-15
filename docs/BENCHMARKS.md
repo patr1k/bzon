@@ -21,14 +21,16 @@ build-rel/bench/bzon_bench            # about a minute
 
 `BZON_BUILD_BENCHMARKS` (default `ON` for a top-level build) builds it; it needs `BZON_BUILD_TOOLS`, because it embeds its almanacs with `bzon_add_almanac`. Test builds run `bzon_bench --quick` as the `bench_smoke` test. It prints a warning if it was built with assertions on.
 
+The almanacs live in `bench/almanacs/`; `records` and `bios` started as copies of the ones in `samples/` and are kept apart from them, so results stay comparable when the samples change.
+
 Before timing, each dataset is checked: decoding each container and encoding the result again must give the same bytes, and lookups through cursors must find the same values as lookups in the parsed JSON.
 
 ## Datasets
 
 | Name | Data | Almanac | Lookup target |
 |---|---|---|---|
-| `records` | 12,000 nested employee records: many short strings, optional objects, small arrays | `samples/employees.almanac.json` | `/i/employee/department/name` |
-| `bios` | 30,000 flat records: ~200-byte text, an enum, an f32 | `samples/bios.almanac.json` | `/i/bio` |
+| `records` | 12,000 nested employee records: many short strings, optional objects, small arrays | `bench/almanacs/records.almanac.json` | `/i/employee/department/name` |
+| `bios` | 30,000 flat records: ~200-byte text, an enum, an f32 | `bench/almanacs/bios.almanac.json` | `/i/bio` |
 | `series` | 64 channels × 16,384 f32 samples with four decimals (research data) | `bench/almanacs/series.almanac.json` | `/channels/c/samples/i` |
 | `assets` | 400 textures, meshes and sounds of 4–64 KiB, with metadata (game data). In JSON the payloads are base64 | `bench/almanacs/assets.almanac.json` (`data` is a `compress` blob) | `/i/data`, copied out |
 

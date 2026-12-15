@@ -76,7 +76,10 @@ run(2 "^$" "--raw needs a string or blob" get -a "${A}" "${WORK}/e.bzon" /0 --ra
 run(0 "header     version 0, almanac 0x2abb, flags 0x10: W=2 I=1, CRC-32\nchecksum   0x[0-9a-f]+ \\(matches\\).*\n +38 +10  /0/employee/name +string, 10 bytes \"Jodi Reyes\" \\(key 3\\)\n.*\\.\\.\\. 4 more elements\n\nvalid\n$"
     "^$" inspect -a "${A}" "${WORK}/e.bzon" --items 2)
 if(ZLIB)
-    run(0 "zlib stream of [0-9]+ bytes, inflating to 2430" "^$" inspect -a "${A}" "${WORK}/z.bzon" --depth 0)
+    # The inflated data section is the stored container without its header and CRC-32.
+    file(SIZE "${WORK}/e.bzon" stored_size)
+    math(EXPR data_size "${stored_size} - 10")
+    run(0 "zlib stream of [0-9]+ bytes, inflating to ${data_size}" "^$" inspect -a "${A}" "${WORK}/z.bzon" --depth 0)
 endif()
 
 # Corruption: a CRC mismatch; and, without a checksum, a bad length found by validation.

@@ -20,7 +20,7 @@
             {
                 "projectId": "P3524",
                 "projectName": "De-engineered asynchronous functionalities",
-                "startDate": "2024-12-28",
+                "startDate": [2024, 12, 28],
                 "tasks": [
                     {
                         "taskId": "T386",
@@ -34,7 +34,7 @@
                                 "Pandas",
                                 "Java"
                             ],
-                            "expectedCompletion": "2025-09-04"
+                            "expectedCompletion": [2025, 9, 4]
                         }
                     },
                     {
@@ -48,7 +48,7 @@
                                 "Java",
                                 "TensorFlow"
                             ],
-                            "completionDate": "2025-02-12"
+                            "completionDate": [2025, 2, 12]
                         }
                     }
                 ]
@@ -77,7 +77,7 @@
             {
                 "projectId": "P8437",
                 "projectName": "Centralized bi-directional neural-net",
-                "startDate": "2024-10-15",
+                "startDate": [2024, 10, 15],
                 "tasks": [
                     {
                         "taskId": "T426",
@@ -91,7 +91,7 @@
                                 "Java",
                                 "Scikit-learn"
                             ],
-                            "completionDate": "2024-11-29"
+                            "completionDate": [2024, 11, 29]
                         }
                     },
                     {
@@ -104,7 +104,7 @@
                                 "TensorFlow",
                                 "SQL"
                             ],
-                            "expectedCompletion": "2025-08-28"
+                            "expectedCompletion": [2025, 8, 28]
                         }
                     }
                 ]
@@ -133,7 +133,7 @@
             {
                 "projectId": "P9642",
                 "projectName": "Right-sized zero tolerance solution",
-                "startDate": "2025-05-30",
+                "startDate": [2025, 5, 30],
                 "tasks": [
                     {
                         "taskId": "T562",
@@ -147,7 +147,7 @@
                                 "Pandas",
                                 "Scikit-learn"
                             ],
-                            "completionDate": "2025-06-15"
+                            "completionDate": [2025, 6, 15]
                         }
                     },
                     {
@@ -190,7 +190,7 @@
             {
                 "projectId": "P2202",
                 "projectName": "De-engineered actuating firmware",
-                "startDate": "2025-03-04",
+                "startDate": [2025, 3, 4],
                 "tasks": [
                     {
                         "taskId": "T243",
@@ -204,7 +204,7 @@
                                 "PyTorch",
                                 "Java"
                             ],
-                            "completionDate": "2025-04-14"
+                            "completionDate": [2025, 4, 14]
                         }
                     },
                     {
@@ -245,7 +245,7 @@
             {
                 "projectId": "P9347",
                 "projectName": "Customer-focused zero tolerance moderator",
-                "startDate": "2025-04-08",
+                "startDate": [2025, 4, 8],
                 "tasks": [
                     {
                         "taskId": "T851",
@@ -257,7 +257,7 @@
                                 "Pandas",
                                 "JavaScript"
                             ],
-                            "completionDate": "2025-06-14"
+                            "completionDate": [2025, 6, 14]
                         }
                     },
                     {
@@ -272,7 +272,7 @@
                                 "PyTorch",
                                 "Python"
                             ],
-                            "completionDate": "2025-04-28"
+                            "completionDate": [2025, 4, 28]
                         }
                     }
                 ]
@@ -301,7 +301,7 @@
             {
                 "projectId": "P2425",
                 "projectName": "Exclusive 5thgeneration throughput",
-                "startDate": "2024-08-20",
+                "startDate": [2024, 8, 20],
                 "tasks": [
                     {
                         "taskId": "T393",
@@ -313,7 +313,7 @@
                                 "Scikit-learn",
                                 "Pandas"
                             ],
-                            "completionDate": "2024-11-13"
+                            "completionDate": [2024, 11, 13]
                         }
                     },
                     {
@@ -327,7 +327,7 @@
                                 "JavaScript",
                                 "Pandas"
                             ],
-                            "completionDate": "2024-10-17"
+                            "completionDate": [2024, 10, 17]
                         }
                     }
                 ]

@@ -3,7 +3,7 @@
   "$id": "samples/employees",
   "description": "Employee records (samples/employees.json)",
   "$defs": {
-    "date": { "description": "YYYY-MM-DD", "type": "string", "length": 10 }
+    "date": { "type": "array", "prefixItems": [{ "type": "u16" }, { "type": "u8" }, { "type": "u8" }], "items": false }
   },
   "type": "array",
   "items": {

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "bench/bios",
+  "description": "Benchmark dataset: speaker bios (a fixed copy of the samples/bios almanac)",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "name":     { "type": "string", "max_length": 64, "required": true },
+      "language": {
+        "enum": ["Bosnian", "Galician", "Hindi", "Icelandic", "Maltese",
+                 "Sesotho sa Leboa", "Setswana", "Sindhi", "Uyghur", "isiZulu"],
+        "required": true
+      },
+      "id":       { "type": "string", "length": 16, "required": true },
+      "bio":      { "type": "string", "max_length": 1024, "required": true },
+      "version":  { "type": "f32", "required": true }
+    }
+  }
+}

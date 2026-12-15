@@ -2,8 +2,8 @@
  * bzon_bench: encode/decode throughput and random-access latency, compared with JSON.
  *
  * Four generated datasets (deterministic, so runs are comparable):
- *   records  nested employee records with many short strings (samples/employees)
- *   bios     flat records with longer text, an enum and a float (samples/bios)
+ *   records  nested employee records with many short strings
+ *   bios     flat records with longer text, an enum and a float
  *   series   a few long arrays of sampled f32 values (research data)
  *   assets   binary payloads with metadata; base64 in JSON (game assets)
  *
@@ -138,7 +138,7 @@ typedef struct dataset {
     const char *leaf;        /* what a lookup reads, for the report */
 } dataset;
 
-/* records: samples/employees.almanac.json */
+/* records: bench/almanacs/records.almanac.json */
 static const char *const first_names[] = {
     "Jodi", "Tony", "Maria", "Ahmed", "Chen", "Olga", "Kwame", "Lucia", "Ravi", "Ingrid",
     "Tomás", "Yuki", "Fatima", "Noah", "Amara", "Pavel", "Sofia", "Diego", "Hana", "Liam" };
@@ -242,7 +242,7 @@ static void target_records(rng *r, size_t items, target *t) {
     add_key(t, "name", ALM_BENCH_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_NAME);
 }
 
-/* bios: samples/bios.almanac.json */
+/* bios: bench/almanacs/bios.almanac.json */
 static const char *const languages[] = {
     "Bosnian", "Galician", "Hindi", "Icelandic", "Maltese", "Sesotho sa Leboa", "Setswana",
     "Sindhi", "Uyghur", "isiZulu" };

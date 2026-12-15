@@ -14,8 +14,9 @@ endif()
 if(UNIX)
     target_link_libraries(bzon_bench PRIVATE m)
 endif()
-bzon_add_almanac(bzon_bench ALMANAC ../samples/employees.almanac.json OUTPUT alm/alm_bench_employees.h)
-bzon_add_almanac(bzon_bench ALMANAC ../samples/bios.almanac.json OUTPUT alm/alm_bench_bios.h)
+# Copies of the sample almanacs, so that editing samples/ doesn't change the benchmark.
+bzon_add_almanac(bzon_bench ALMANAC almanacs/records.almanac.json OUTPUT alm/alm_bench_employees.h)
+bzon_add_almanac(bzon_bench ALMANAC almanacs/bios.almanac.json OUTPUT alm/alm_bench_bios.h)
 bzon_add_almanac(bzon_bench ALMANAC almanacs/series.almanac.json OUTPUT alm/alm_bench_series.h)
 bzon_add_almanac(bzon_bench ALMANAC almanacs/assets.almanac.json OUTPUT alm/alm_bench_assets.h)
 
