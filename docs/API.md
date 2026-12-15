@@ -1,0 +1,586 @@
+# libbzon C API (design)
+
+This is the planned public API of `libbzon`. It is a design to build against, not yet a frozen ABI. Names and signatures may change before 1.0. The binary format is defined in [SPEC.md](SPEC.md).
+
+## Overview
+
+| Layer | Purpose | Typical user |
+|---|---|---|
+| **Almanac** | Load or build a schema and compile it into an immutable, shareable object | everyone |
+| **Cursor** | Zero-copy, lazy navigation of an encoded container. Reads one key or element without decoding the rest. | games, hot paths |
+| **Value tree** | Build data in memory to encode, or decode a whole container (or subtree) into a tree | tools, general use |
+| **JSON bridge** | JSON ↔ value tree ↔ BZON | research pipelines, the tools, tests |
+
+Everything is in one header, `bzon.h`.
+
+## Conventions
+
+- **C11**, no global mutable state. Builds warning-free with `-Wall -Wextra -Wpedantic`.
+- Fallible functions return `bzon_status`, where `BZON_OK == 0`. Functions that take a `bzon_error *err` fill it with details on failure. `err` may be `NULL`.
+- Sizes and lengths are `size_t` in memory and `uint64_t` for values that come from the wire. On 32-bit targets, a wire value that doesn't fit in `size_t` gives `BZON_E_LIMIT`.
+- All allocation goes through an optional `bzon_allocator`. Passing `NULL` uses `malloc`/`realloc`/`free`.
+- **Thread safety:** a compiled `bzon_almanac` is immutable, so any number of threads can share it. Readers, docs and buffers belong to one thread at a time.
+
+## Errors
+
+```c
+typedef enum bzon_status {
+    BZON_OK = 0,
+    BZON_E_NOMEM,            /* allocation failed */
+    BZON_E_ARG,              /* invalid argument (NULL where not allowed, etc.) */
+    BZON_E_ALMANAC,          /* almanac is invalid (bad keyword, bad $ref, infinite type, >65535 keys...) */
+    BZON_E_ALMANAC_MISMATCH, /* container's almanac ID or identifier width doesn't match */
+    BZON_E_FORMAT,           /* container is malformed or corrupt */
+    BZON_E_VERSION,          /* unknown format version or reserved flag set */
+    BZON_E_UNSUPPORTED,      /* e.g. compressed container but built without zlib */
+    BZON_E_TYPE,             /* value doesn't fit schema, or accessor used on wrong type */
+    BZON_E_RANGE,            /* numeric value out of range for its type, index out of bounds */
+    BZON_E_NOT_FOUND,        /* key absent */
+    BZON_E_LIMIT,            /* depth / size limit exceeded */
+    BZON_E_JSON,             /* JSON syntax error */
+    BZON_E_ZLIB,             /* inflate/deflate failure, or zlib Adler-32 mismatch */
+    BZON_E_CHECKSUM,         /* container CRC-32 trailer mismatch (SPEC §5.4) */
+    BZON_E_COMPRESSED        /* zero-copy accessor used on a compressed value; use the _copy variant */
+} bzon_status;
+
+typedef struct bzon_error {
+    bzon_status status;
+    char        message[160];  /* human-readable, NUL-terminated */
+    uint64_t    offset;        /* byte offset in input (container or JSON text), if known */
+    char        path[128];     /* JSON pointer of the failing value, e.g. "/3/employee/name", if known */
+} bzon_error;
+
+const char *bzon_status_str(bzon_status s);
+```
+
+## Memory
+
+```c
+typedef struct bzon_allocator {
+    void *(*alloc)  (void *ctx, size_t size);
+    void *(*realloc)(void *ctx, void *ptr, size_t old_size, size_t new_size);
+    void  (*free)   (void *ctx, void *ptr, size_t size);
+    void   *ctx;
+} bzon_allocator;
+
+/* Growable output buffer. Zero-initialise, or set .alloc before first use. */
+typedef struct bzon_buffer {
+    uint8_t              *data;
+    size_t                size;
+    size_t                capacity;
+    const bzon_allocator *alloc;
+} bzon_buffer;
+
+void bzon_buffer_free(bzon_buffer *buf);
+```
+
+The functions pass old and new sizes so that arena and pool allocators, which are common in game engines, don't need to keep their own size headers.
+
+## Almanac
+
+### Describing an almanac in C
+
+These public structs can be written as `static const` data, so a game can ship its almanacs with no JSON parsing at runtime.
+
+```c
+typedef enum bzon_type {
+    BZON_BOOL, BZON_U8, BZON_S8, BZON_U16, BZON_S16, BZON_U32, BZON_S32,
+    BZON_U64, BZON_S64, BZON_F16, BZON_F32, BZON_F64,
+    BZON_ENUM, BZON_STRING, BZON_BLOB, BZON_ARRAY, BZON_OBJECT,
+    BZON_REF                         /* resolved to the target's type at compile time */
+} bzon_type;
+
+typedef struct bzon_schema   bzon_schema;
+typedef struct bzon_property {
+    const char        *name;
+    const bzon_schema *schema;
+    bool               required;
+} bzon_property;
+
+struct bzon_schema {
+    bzon_type   type;
+    bool        nullable;
+    bool        has_length;          /* if true, `length` is exact (string/blob bytes, array count) */
+    uint64_t    length;
+    uint64_t    max_length;          /* hint only; 0 = unspecified */
+    bool        compress;            /* string/blob: allow per-value zlib compression (SPEC §6.3) */
+    const char *description;         /* may be NULL */
+
+    /* BZON_OBJECT */
+    const bzon_property *properties;  size_t property_count;
+    /* BZON_ARRAY: items == NULL means `items: false` */
+    const bzon_schema *const *prefix_items; size_t prefix_count;
+    const bzon_schema *items;
+    /* BZON_ENUM */
+    const char *const *enum_values;  size_t enum_count;
+    /* BZON_REF: name of an entry in bzon_almanac_desc.defs */
+    const char *ref;
+};
+
+typedef struct bzon_def { const char *name; const bzon_schema *schema; } bzon_def;
+
+typedef struct bzon_almanac_desc {
+    const char        *id_string;    /* if non-NULL, ID = FNV-1a fold of this (SPEC §4.6) ... */
+    uint16_t           id;           /* ... otherwise this literal ID is used */
+    const char        *description;
+    const bzon_schema *root;
+    const bzon_def    *defs;  size_t def_count;
+} bzon_almanac_desc;
+```
+
+### Compiling, loading, saving
+
+```c
+typedef struct bzon_almanac bzon_almanac;   /* opaque, immutable once compiled */
+
+/* Validates the description, resolves $refs, assigns key identifiers (SPEC §4.5),
+ * computes fixed sizes and builds per-object name→id hash tables.
+ * The compiled almanac deep-copies everything; `desc` may be freed afterwards. */
+bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_allocator *alloc,
+                                 bzon_almanac **out, bzon_error *err);
+
+/* Parse the JSON form (SPEC §4) and compile it. Preserves property order. */
+bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
+                                   bzon_almanac **out, bzon_error *err);
+
+/* Serialise back to the JSON form. */
+bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer *out);
+
+/* Rebuild a pointer-based description from a compiled almanac (allocated; free with
+ * bzon_almanac_desc_free). The compiled form uses offsets, not pointers (see below),
+ * so it cannot hand out a bzon_almanac_desc view directly. */
+bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *alloc,
+                                 bzon_almanac_desc **out);
+void        bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
+
+uint16_t bzon_almanac_id(const bzon_almanac *a);
+uint16_t bzon_almanac_id_from_string(const char *s, size_t len);      /* SPEC §4.6 */
+void     bzon_almanac_free(bzon_almanac *a);
+```
+
+### Binary almanac files
+
+A compiled almanac can be saved and loaded as a binary file (`.bzal`). This skips JSON parsing and compiling at startup, and lets a game embed its almanacs in the executable.
+
+The file is the compiled almanac **exactly as it sits in memory**, after a small header. To make that possible, the implementation keeps each compiled almanac in **one contiguous, relocatable block**:
+
+- everything lives in one allocation: schema nodes, property tables, name→id hash tables, fixed sizes, and every string (property names, enum values, descriptions, `$defs` names);
+- internal references are **offsets from the start of the block**, never pointers;
+- only fixed-width integer types are used, laid out with explicit padding, so the layout is the same on 32-bit and 64-bit builds.
+
+Saving writes the block. Loading reads it back and uses it as is.
+
+File header (32 bytes, then the block):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0  | 4 | Magic `"BZAL"` |
+| 4  | 2 | Layout version. Bumped whenever the in-memory layout changes. |
+| 6  | 1 | Byte order of the block: `1` = little-endian, `2` = big-endian |
+| 7  | 1 | Reserved, `0` |
+| 8  | 2 | Almanac ID |
+| 10 | 2 | Reserved, `0` |
+| 12 | 4 | CRC-32 of the block (same CRC-32 as SPEC §5.4) |
+| 16 | 8 | Block size in bytes |
+| 24 | 8 | Reserved, `0` |
+
+```c
+enum {
+    BZON_ALM_LOAD_IN_PLACE = 1u << 0,  /* use `data` directly, with no copy. It must stay valid and
+                                          unmodified for the almanac's lifetime and be 8-byte aligned. */
+    BZON_ALM_LOAD_TRUSTED  = 1u << 1,  /* skip CRC and structural checks (data you built yourself) */
+};
+
+bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out);
+bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
+                              const bzon_allocator *alloc, bzon_almanac **out, bzon_error *err);
+```
+
+- **Portability.** A `.bzal` file is a cache of the compiled form for one byte order and one library layout version. It is not an interchange format. On a mismatch, `bzon_almanac_load` fails with `BZON_E_UNSUPPORTED`. The caller should then fall back to the JSON almanac, and can rebuild the `.bzal` from it. The JSON form (SPEC §4) is still the portable, canonical almanac. Binary almanacs are a library feature, not part of the BZON format.
+- **Safety.** Unless `BZON_ALM_LOAD_TRUSTED` is set, loading checks the CRC and walks the block: every offset in bounds, every string terminated, no out-of-range ids, no unresolved references. So untrusted `.bzal` files are safe to load. The check is linear in the block size and much cheaper than compiling.
+- **Lossless.** Descriptions and property order are kept, so `save` → `load` → `bzon_almanac_to_json` gives the same almanac back.
+- **Embedding.** `bzonc` (see [Tools](#tools)) can emit the block as a C header, so the almanac is compiled into the game. Loading it in place costs no parsing and no copy, only the allocation of a small handle.
+
+## Cursor API (lazy reading)
+
+This is the main reading API. Opening a stored (uncompressed) container is O(1) and allocates nothing beyond the reader. A cursor is a small struct passed by value, so navigating allocates nothing at all.
+
+```c
+typedef struct bzon_decode_opts {
+    uint64_t max_uncompressed_size;  /* default 1 GiB; protects against zip bombs */
+    uint32_t max_depth;              /* default 256; bounds recursion on recursive almanacs */
+    bool     verify_checksum;        /* check the CRC-32 trailer at open, if present (reads the whole file) */
+    bool     validate;               /* full structural validation at open (SPEC §10); implies verify_checksum */
+    bool     validate_utf8;          /* also check strings are valid UTF-8 (implies validate) */
+} bzon_decode_opts;                  /* NULL = defaults */
+
+typedef struct bzon_reader bzon_reader;
+
+/* Stored containers are read in place: `data` must outlive the reader.
+ * Compressed containers are inflated into a buffer the reader owns. */
+bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
+                             const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                             bzon_reader **out, bzon_error *err);
+void        bzon_reader_close(bzon_reader *r);
+
+typedef struct bzon_cursor {         /* treat as opaque; fields may change */
+    const bzon_reader *reader;
+    const void        *schema;       /* compiled schema node */
+    const uint8_t     *payload;
+    uint64_t           size;
+    uint8_t            flags;        /* null, etc. */
+} bzon_cursor;
+
+bzon_cursor bzon_root(const bzon_reader *r);
+
+/* Introspection */
+bzon_type   bzon_cursor_type(bzon_cursor c);       /* never BZON_REF */
+bool        bzon_cursor_is_null(bzon_cursor c);
+
+/* Navigation. These walk key blocks or index the offset table (SPEC §7) and
+ * return BZON_E_NOT_FOUND for an absent key and BZON_E_RANGE for a bad index. */
+bzon_status bzon_cursor_key  (bzon_cursor obj, const char *key, bzon_cursor *out);
+/* Same, by key identifier (e.g. a constant from a bzonc-generated header): no name hashing. */
+bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
+bzon_status bzon_cursor_index(bzon_cursor arr, uint64_t index,  bzon_cursor *out);
+uint64_t    bzon_cursor_count(bzon_cursor arr);    /* element count; 0 for non-arrays */
+
+/* RFC 6901 JSON pointer, e.g. "/3/employee/projects/0/tasks/1/title". "" = c itself. */
+bzon_status bzon_cursor_path (bzon_cursor c, const char *pointer, bzon_cursor *out);
+
+/* Scalar access. Integer accessors accept any integer type whose value fits
+ * (BZON_E_RANGE otherwise); bzon_cursor_double accepts any numeric type. */
+bzon_status bzon_cursor_bool  (bzon_cursor c, bool *out);
+bzon_status bzon_cursor_int   (bzon_cursor c, int64_t *out);
+bzon_status bzon_cursor_uint  (bzon_cursor c, uint64_t *out);
+bzon_status bzon_cursor_double(bzon_cursor c, double *out);
+bzon_status bzon_cursor_enum  (bzon_cursor c, uint32_t *index, const char **name);
+
+/* Zero-copy: pointers into the container buffer, valid while the reader lives.
+ * Strings are NOT NUL-terminated. Return BZON_E_COMPRESSED for a value stored
+ * with per-value compression (SPEC §6.3). */
+bzon_status bzon_cursor_string(bzon_cursor c, const char **data, size_t *len);
+bzon_status bzon_cursor_blob  (bzon_cursor c, const void **data, size_t *len);
+
+/* Work for stored and compressed values alike. */
+bool        bzon_cursor_is_compressed(bzon_cursor c);
+bzon_status bzon_cursor_data_size(bzon_cursor c, uint64_t *uncompressed_size); /* no inflate */
+/* Copy (inflating if needed) into a caller buffer of at least data_size bytes,
+ * e.g. straight into a GPU staging buffer. */
+bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size);
+/* Or let the library allocate; free with the reader's allocator via bzon_free(). */
+bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
+void        bzon_free(const bzon_reader *r, void *p, size_t len);
+
+/* Iteration over object keys (present ones only, in almanac order) or array elements. */
+typedef struct bzon_iter { bzon_cursor parent; uint64_t pos, index; } bzon_iter;
+bzon_iter bzon_iter_begin(bzon_cursor obj_or_arr);
+bool      bzon_iter_next (bzon_iter *it, const char **key /* NULL for arrays */, bzon_cursor *value);
+/* bzon_iter_next returns false at the end, or on a malformed container; check bzon_iter_status(). */
+bzon_status bzon_iter_status(const bzon_iter *it);
+
+/* Decode a subtree into a value tree (see below; bzon_doc/bzon_value are
+ * forward-declared at the top of bzon.h). */
+bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
+```
+
+For per-value compression, strings and blobs share one set of `data` accessors. The type check (string vs blob) is the only difference between them.
+
+Example: read one field from a large roster without touching anything else.
+
+```c
+bzon_reader *r;
+if (bzon_reader_open(roster_almanac, buf, len, NULL, NULL, &r, &err) != BZON_OK) { /* ... */ }
+
+bzon_cursor name;
+const char *s; size_t n;
+if (bzon_cursor_path(bzon_root(r), "/41/firstName", &name) == BZON_OK &&
+    bzon_cursor_string(name, &s, &n) == BZON_OK)
+    printf("%.*s\n", (int)n, s);
+
+bzon_reader_close(r);
+```
+
+## Value tree
+
+The tree is a schema-agnostic, JSON-like document. All of its values are owned by a `bzon_doc` arena and freed together.
+
+```c
+typedef struct bzon_doc   bzon_doc;
+typedef struct bzon_value bzon_value;
+
+typedef enum bzon_kind {
+    BZON_KIND_NULL, BZON_KIND_BOOL, BZON_KIND_INT, BZON_KIND_UINT, BZON_KIND_FLOAT,
+    BZON_KIND_STRING, BZON_KIND_BLOB, BZON_KIND_ARRAY, BZON_KIND_OBJECT
+} bzon_kind;
+
+bzon_doc   *bzon_doc_new (const bzon_allocator *alloc);
+void        bzon_doc_free(bzon_doc *doc);
+
+/* Constructors copy their input into the doc. On allocation failure they return NULL
+ * and mark the doc as failed; bzon_encode on a failed doc returns BZON_E_NOMEM, so
+ * builders can chain calls without checking each one. */
+bzon_value *bzon_new_null  (bzon_doc *d);
+bzon_value *bzon_new_bool  (bzon_doc *d, bool v);
+bzon_value *bzon_new_int   (bzon_doc *d, int64_t v);
+bzon_value *bzon_new_uint  (bzon_doc *d, uint64_t v);
+bzon_value *bzon_new_float (bzon_doc *d, double v);
+bzon_value *bzon_new_string(bzon_doc *d, const char *s, size_t len);
+bzon_value *bzon_new_blob  (bzon_doc *d, const void *p, size_t len);
+bzon_value *bzon_new_array (bzon_doc *d);
+bzon_value *bzon_new_object(bzon_doc *d);
+
+bzon_status bzon_array_push(bzon_value *arr, bzon_value *v);
+bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v); /* replaces existing */
+
+/* Reading a tree */
+bzon_kind   bzon_value_kind  (const bzon_value *v);
+bzon_value *bzon_object_get  (const bzon_value *obj, const char *key);   /* NULL if absent */
+bzon_value *bzon_array_get   (const bzon_value *arr, size_t i);
+size_t      bzon_value_count (const bzon_value *v);                       /* array/object size */
+bool        bzon_object_entry(const bzon_value *obj, size_t i, const char **key, bzon_value **val);
+bool        bzon_value_bool  (const bzon_value *v);
+int64_t     bzon_value_int   (const bzon_value *v);
+uint64_t    bzon_value_uint  (const bzon_value *v);
+double      bzon_value_float (const bzon_value *v);
+const char *bzon_value_string(const bzon_value *v, size_t *len); /* NUL-terminated copy */
+const void *bzon_value_blob  (const bzon_value *v, size_t *len);
+```
+
+### How tree values map to almanac types when encoding
+
+| Almanac type | Accepted tree kinds | Notes |
+|---|---|---|
+| integers | INT, UINT | range-checked → `BZON_E_RANGE` |
+| floats | FLOAT, INT, UINT | `f16`/`f32`: finite input that overflows to ±inf → `BZON_E_RANGE` |
+| bool | BOOL | |
+| enum | STRING | must match a listed value → `BZON_E_TYPE` |
+| string | STRING | |
+| blob | BLOB, or STRING holding **base64** | base64 is how blobs travel through JSON |
+| array / object | ARRAY / OBJECT | object keys must exist in the almanac (unless `BZON_ENC_IGNORE_UNKNOWN`) |
+| nullable anything | NULL also accepted | |
+
+Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums.
+
+## Encoding and decoding
+
+```c
+enum {
+    BZON_ENC_COMPRESS        = 1u << 0,  /* zlib-compress the whole data section (Z=1) */
+    BZON_ENC_IGNORE_UNKNOWN  = 1u << 1,  /* drop object keys not in the almanac instead of failing */
+    BZON_ENC_NO_CHECKSUM     = 1u << 2,  /* omit the CRC-32 trailer on uncompressed containers */
+    BZON_ENC_NO_VALUE_COMPRESSION = 1u << 3, /* store `compress` fields raw (tag 0x00), e.g. for speed */
+};
+
+typedef struct bzon_encode_opts {
+    uint32_t flags;
+    int      level;      /* zlib level 0-9, -1 = default */
+} bzon_encode_opts;      /* NULL = defaults (no compression) */
+
+/* Values of `compress` fields are deflated first (and kept raw if that doesn't
+ * shrink them); then sizes are computed bottom-up to pick the minimal W (SPEC §5.2),
+ * then everything is written. A CRC-32 trailer is added unless BZON_ENC_COMPRESS or
+ * BZON_ENC_NO_CHECKSUM is set. Output is appended to `out`. */
+bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
+                        const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+
+/* Decode a whole container into a new doc. Strings and blobs are copied, so the input
+ * buffer may be freed afterwards. */
+bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
+                        const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                        bzon_doc **out_doc, bzon_value **out_root, bzon_error *err);
+```
+
+## JSON bridge
+
+```c
+bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc,
+                            bzon_value **out, bzon_error *err);
+
+enum { BZON_JSON_PRETTY = 1u << 0 };
+bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *out, bzon_error *err);
+
+/* Convenience wrappers: JSON text → container, container → JSON text. */
+bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len,
+                             const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t size,
+                             const bzon_decode_opts *opts, uint32_t json_flags,
+                             bzon_buffer *out, bzon_error *err);
+```
+
+JSON rules:
+
+- Integers are parsed exactly, including full-range `u64`/`s64`. They are not routed through `double`.
+- Floats are written with the shortest decimal that round-trips **at the stored precision**. An `f32` holding `6.1` prints as `6.1`, not `6.099999904632568`.
+- NaN and ±Inf have no JSON form, so `bzon_json_write` fails with `BZON_E_RANGE` if it meets one.
+- Blobs are written as standard base64 strings (RFC 4648, with padding).
+
+## Tools
+
+There are two command-line tools, both thin wrappers over the library:
+
+- **`bzonc`**, the almanac compiler. It turns a JSON almanac into a binary `.bzal` file or a C/C++ header, at build time.
+- **`bzon`**, the data tool. It converts, inspects and validates BZON files.
+
+### `bzonc`: almanac compiler
+
+```
+bzonc almanac.json --check                   # compile and report errors only (exit code for CI)
+bzonc almanac.json --dump                    # print key ids, fixed sizes, almanac ID
+bzonc almanac.json -o scene.bzal             # binary almanac (format chosen by extension)
+bzonc almanac.json -o alm_scene.h            # C/C++ header with the almanac embedded
+bzonc scene.bzal   -o almanac.json           # decompile back to JSON
+bzonc --id "game/scene-v1"                   # → 0x6d93
+```
+
+| Option | Meaning |
+|---|---|
+| `-o FILE` | Output. `.bzal` = binary, `.h`/`.hpp` = header, `.json` = JSON. `--format bzal\|header\|json` overrides the extension. |
+| `--prefix NAME` | Prefix for generated C identifiers. Defaults to the output file name (`alm_scene.h` → `alm_scene` / `ALM_SCENE_`). |
+| `--endian little\|big` | Byte order of the embedded block. Default `little`, which covers x86, ARM, and current consoles and phones. |
+| `--split` | Write `alm_scene.h` with declarations and `alm_scene.c` with the data, for large almanacs or for keeping one copy across translation units. |
+| `--no-data` | Header with constants only (IDs, key ids, enums). Use it when the almanac itself is loaded at runtime. |
+| `--no-keys`, `--no-enums` | Leave out those constant groups. |
+| `--depfile FILE` | Write a Make/Ninja depfile, so build systems rebuild when the JSON changes. |
+
+#### What the generated header contains
+
+For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -o alm_scene.h` produces roughly:
+
+```c
+/* Generated by bzonc 0.1 from scene.almanac.json. DO NOT EDIT. */
+#ifndef ALM_SCENE_H
+#define ALM_SCENE_H
+
+#include <bzon.h>
+
+/* Fails at build time, not at runtime, if libbzon's layout changed since generation. */
+#if BZON_ALMANAC_LAYOUT_VERSION != 1
+#error "alm_scene.h is stale: regenerate it with this libbzon's bzonc"
+#endif
+
+#define ALM_SCENE_ID  0x6d93u          /* almanac ID, as written in container headers */
+
+/* Key identifiers (SPEC §4.5), named by schema path. Use with bzon_cursor_key_id(). */
+#define ALM_SCENE_KEY_NODE_NAME      1u
+#define ALM_SCENE_KEY_NODE_POSITION  2u
+#define ALM_SCENE_KEY_NODE_MESH      3u
+#define ALM_SCENE_KEY_NODE_CHILDREN  4u
+
+/* The compiled almanac block (.bzal contents), 8-byte aligned for in-place loading. */
+BZON_ALIGNED(8) static const unsigned char alm_scene_bzal[] = {
+    0x42, 0x5a, 0x41, 0x4c, 0x01, 0x00, 0x01, 0x00, /* ... */
+};
+
+static inline bzon_status alm_scene_load(bzon_almanac **out) {
+    return bzon_almanac_load(alm_scene_bzal, sizeof alm_scene_bzal,
+                             BZON_ALM_LOAD_IN_PLACE | BZON_ALM_LOAD_TRUSTED, NULL, out, NULL);
+}
+
+#endif /* ALM_SCENE_H */
+```
+
+Enum fields also get a C enum. For example, `status` in `samples/employees.almanac.json` generates:
+
+```c
+typedef enum alm_employees_status {
+    ALM_EMPLOYEES_STATUS_PENDING     = 0,
+    ALM_EMPLOYEES_STATUS_IN_PROGRESS = 1,
+    ALM_EMPLOYEES_STATUS_COMPLETED   = 2
+} alm_employees_status;   /* compare with the index from bzon_cursor_enum() */
+```
+
+Naming rules:
+
+- **Key constants** are `PREFIX_KEY_` plus the property's schema path, upper-cased, with array levels dropped. A path that passes through a `$defs` entry starts at the definition's name, as in `NODE_NAME` above. So `/employee/department/manager/name` becomes `ALM_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_MANAGER_NAME`.
+- **Enum constants** are `PREFIX_<FIELD>_<VALUE>`.
+- Characters that are not alphanumeric become `_`, and a leading digit gets a `_` in front.
+- If two names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix.
+
+Other properties of the header:
+
+- It compiles as **C99/C11 and as C++**. `BZON_ALIGNED` is defined in `bzon.h` and maps to `_Alignas`, `alignas`, or the compiler attribute.
+- **Single header vs. split:** the default is one header with `static const` data, the simplest thing to drop into a game. Compilers discard it from translation units that don't call `alm_scene_load`. For a big almanac included from many files, use `--split` so the data exists once.
+- Output is **deterministic**: the same input always gives byte-identical files, so generated headers can be committed and diffed.
+
+Reading with generated constants (no strings at all on the hot path):
+
+```c
+bzon_almanac *alm;
+alm_scene_load(&alm);                                   /* once at startup */
+
+bzon_cursor node = bzon_root(reader), mesh;
+if (bzon_cursor_key_id(node, ALM_SCENE_KEY_NODE_MESH, &mesh) == BZON_OK &&
+    !bzon_cursor_is_null(mesh)) { /* ... */ }
+```
+
+#### CMake integration
+
+The library installs `BzonAlmanac.cmake`, which wraps `bzonc` so almanacs are rebuilt as part of the build:
+
+```cmake
+find_package(bzon REQUIRED)
+
+bzon_add_almanac(mygame                       # target that uses the header
+    ALMANAC  assets/scene.almanac.json
+    OUTPUT   alm_scene.h                      # written into the build tree; include dir is added
+    # PREFIX alm_scene   SPLIT   ENDIAN little   (optional)
+)
+```
+
+Editing the JSON regenerates the header on the next build. Almanac errors show up as build errors, reported with the JSON file and line.
+
+### `bzon`: data tool
+
+```
+bzon encode   -a almanac.json in.json  -o out.bzon [-z] [--level N]
+bzon decode   -a almanac.json in.bzon  [-o out.json] [--pretty]
+bzon get      -a almanac.json in.bzon  /3/employee/name
+bzon inspect  -a almanac.json in.bzon         # dump header and block structure with offsets
+bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating compressed values
+```
+
+`-a` accepts either a JSON almanac or a `.bzal` file.
+
+## Build and layout
+
+- **CMake** (≥ 3.16), C11. The library builds static or shared (`BUILD_SHARED_LIBS`).
+- Options:
+  - `BZON_WITH_ZLIB` (default `ON`): uses the system zlib via `find_package(ZLIB)`. With `OFF`:
+    - compressed containers and compressed values are rejected with `BZON_E_UNSUPPORTED`;
+    - `BZON_ENC_COMPRESS` fails the same way;
+    - `compress` fields are written raw (tag `0x00`), which is still valid;
+    - CRC-32 keeps working, because the library has its own implementation. (Bundling miniz as an alternative for console targets can come later.)
+  - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`, `BZON_BUILD_FUZZERS` (fuzzers need clang/libFuzzer).
+  - When cross-compiling a game, build `bzonc` for the host and point `bzon_add_almanac` at it with `BZON_BZONC_EXECUTABLE`.
+
+```
+include/bzon.h
+src/
+  almanac.c      compile into the relocatable block, id assignment, fixed sizes, name→id hashing
+  almanac_bin.c  .bzal save/load and block validation
+  almanac_json.c JSON <-> almanac
+  encode.c       tree → container (size pass + write pass)
+  reader.c       header, inflate, cursor navigation, skipping
+  validate.c     full structural validation (SPEC §10)
+  decode.c       container → tree (built on reader.c)
+  value.c        doc arena and value tree
+  json.c         JSON parser/writer (order-preserving, exact ints, shortest floats)
+  util.c         f16 conversion, FNV-1a, CRC-32, base64, little-endian helpers
+tools/bzonc.c    almanac compiler (bzal / header / json emitters)
+tools/bzon.c     data tool
+cmake/BzonAlmanac.cmake   bzon_add_almanac()
+tests/           unit tests, golden files, round-trip tests over samples/
+fuzz/            libFuzzer targets: reader, decode, almanac_from_json, json_parse
+```
+
+## Implementation milestones
+
+1. **Almanac**: C structs, `bzon_almanac_compile` producing the single relocatable block, id assignment, fixed-size calculation, `$ref` resolution and cycle checks. Golden tests of key ids for every SPEC example.
+2. **JSON** parser and writer, plus `bzon_almanac_from_json` / `to_json`, and `.bzal` save/load. Round-trip tests: JSON → compile → save → load → JSON is unchanged.
+3. **Value tree + encoder** (uncompressed) and the CRC-32 trailer. Golden test: SPEC §8's 42 bytes, byte for byte.
+4. **Reader + cursor + decoder**. Round-trip `samples/*.json` through encode → decode → JSON.
+5. **zlib**: whole-container and per-value compression.
+6. **`bzonc`** with header generation and `bzon_add_almanac`. Golden-file tests of generated headers, compiled as both C and C++.
+7. **Validation pass, fuzzers, `bzon` data tool.**
+8. **Benchmarks**: encode/decode throughput and random-access latency compared with parsing JSON.
