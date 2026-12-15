@@ -88,7 +88,7 @@ Size is a side benefit, not the main goal. Sizes in bytes; uncompressed BZON inc
 | File | JSON (minified) | BZON | BZON + zlib | minified JSON + zlib |
 |---|---|---|---|---|
 | `samples/bios.json` | 56,697 | 46,953 | 10,351 | 9,507 |
-| `samples/employees.json` | 4,486 | 2,440 | 1,558 | 1,430 |
+| `samples/employees.json` | 4,472 | 2,344 | 1,542 | 1,427 |
 
 Compressed JSON comes out about 8% smaller, because zlib removes repeated key names almost for free. But compressed JSON has to be inflated *and* fully parsed before you can read anything. Compressed BZON needs one inflate, and then any value can be reached by skipping, with no parsing. For large, blob-heavy files, leave whole-file compression off and mark blobs `compress` instead. Opening the file then costs nothing, and you pay only for the blobs you read.
 
