@@ -1,6 +1,6 @@
 # BZON Format Specification
 
-**Status:** Draft, format version `0x00`. Files written under draft revisions may be incompatible with one another. Version `0x01` will be the first stable release.
+**Status:** Stable, format version `0x01`. Any later change that would make a version `0x01` file read differently will use a new version number. Version `0x00` was used by drafts: those files are not readable as version `0x01`, and decoders reject them.
 
 The key words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are used as in RFC 2119.
 
@@ -175,7 +175,7 @@ Test vectors:
 | `"Address"`           | `0x700560f3`  | `0x10f6`   |
 | `"game/scene-v1"`     | `0x06d56b46`  | `0x6d93`   |
 
-The application is responsible for avoiding collisions among the almanacs it uses. A 16-bit ID is a safety check, not a security mechanism.
+The application is responsible for avoiding collisions among the almanacs it uses. The ID tells an application *which* almanac a file needs. The fingerprint (§4.8) tells it whether its copy of that almanac is the one the file was written with.
 
 ### 4.7 Examples
 
@@ -270,6 +270,45 @@ The root is a `$ref`, so the root contributes no identifiers. `vec3` has no prop
 
 More almanacs, for the files in `samples/`, are in `samples/*.almanac.json`.
 
+### 4.8 Schema fingerprint
+
+The fingerprint is a 32-bit hash of everything in an almanac that decides how a container's bytes are interpreted. It is written into every container (§5.1), so a decoder detects an almanac that was edited without a new `$id`, and two almanacs whose IDs collide.
+
+It is the **CRC-32** of §5.4 over the byte string `node(root) | u32 D | node(def_0) | … | node(def_{D-1})`, where `D` is the number of `$defs` entries, in document order. All integers are little-endian. `str(s)` is the UTF-8 length of `s` as a u32, then its bytes. `node(n)` is:
+
+1. **Type code**, u8:
+
+   | Code | Type | Code | Type | Code | Type |
+   |---|---|---|---|---|---|
+   | 0 | `bool` | 6 | `s32` | 12 | `enum` |
+   | 1 | `u8` | 7 | `u64` | 13 | `string` |
+   | 2 | `s8` | 8 | `s64` | 14 | `blob` |
+   | 3 | `u16` | 9 | `f16` | 15 | `array` |
+   | 4 | `s16` | 10 | `f32` | 16 | `object` |
+   | 5 | `u32` | 11 | `f64` | 17 | `$ref` |
+
+2. **Flags**, u8: `1` if the node itself says `nullable: true`, plus `2` if it has `length`, plus `4` if it has `compress: true`. For a `$ref`, the target's flags are not merged in.
+3. If it has `length`: the length, u64.
+4. Depending on the type:
+   - `object`: the number of properties, u32; then for each property, in document order, `str(name)` and `node(property)`.
+   - `array`: the number of `prefixItems`, u32, and the `node` of each; then a u8 that is `1` if `items` is a schema, followed by `node(items)`, and `0` otherwise.
+   - `enum`: the number of values, u32; then `str(value)` for each, in order.
+   - `$ref`: the zero-based position of the definition in `$defs`, u32. References are not followed.
+
+`$id`, `description`, `max_length`, `required` and the *names* of definitions are left out. None of them changes the meaning of a byte, so editing them keeps existing files readable. (If a property becomes `required`, files that lack it are still rejected, by the check in §10.)
+
+Test vectors, for the almanacs in §4.7:
+
+| Almanac | Fingerprint |
+|---|---|
+| Example 1 (Address) | `0xadbf41fc` |
+| Example 2 (Student roster) | `0xbb4362de` |
+| Example 3 (Scene) | `0x9feb1d32` |
+
+Example 1's byte string starts `10 00 05 00 00 00 | 0D 00 00 00 "streetAddress" 0D 00 | 04 00 00 00 "city" 0D 00 | …` and ends with `D`, `00 00 00 00`.
+
+The fingerprint guards against mistakes. It is not a security mechanism: different almanacs with the same fingerprint can be constructed.
+
 ---
 
 ## 5. Container
@@ -277,20 +316,23 @@ More almanacs, for the files in `samples/`, are in `samples/*.almanac.json`.
 ### 5.1 Layout
 
 ```
-+--------+---------+-------------+-------+------------------------------+-----------+
-| magic  | version | almanac ID  | flags | data section                 | CRC-32    |
-| 2 B    | 1 B     | 2 B (u16)   | 1 B   | (possibly compressed, §5.3)  | 4 B, §5.4 |
-+--------+---------+-------------+-------+------------------------------+-----------+
++--------+---------+-------------+-------+-------------+------------------------------+-----------+
+| magic  | version | almanac ID  | flags | fingerprint | data section                 | CRC-32    |
+| 2 B    | 1 B     | 2 B (u16)   | 1 B   | 4 B (u32)   | (possibly compressed, §5.3)  | 4 B, §5.4 |
++--------+---------+-------------+-------+-------------+------------------------------+-----------+
 ```
 
-The header is **6 bytes**:
+The header is **10 bytes**:
 
 | Offset | Size | Field       | Value |
 |--------|------|-------------|-------|
 | 0      | 2    | Magic       | `0x2C 0xB0` |
-| 2      | 1    | Version     | `0x00` (draft) |
+| 2      | 1    | Version     | `0x01` |
 | 3      | 2    | Almanac ID  | u16, §4.6 |
 | 5      | 1    | Flags       | below |
+| 6      | 4    | Fingerprint | u32, §4.8 |
+
+Decoders MUST reject a container whose almanac ID or fingerprint differs from the almanac's.
 
 Flags byte, most significant bit first: `000C IWWZ`
 
@@ -314,7 +356,7 @@ Flags byte, most significant bit first: `000C IWWZ`
 
 ### 5.3 Compression
 
-If `Z=1`, the six-byte header is followed by:
+If `Z=1`, the header is followed by:
 
 ```
 | uncompressed size of data section (uW) | zlib stream (RFC 1950) |
@@ -322,7 +364,7 @@ If `Z=1`, the six-byte header is followed by:
 
 - The stream is standard zlib-wrapped DEFLATE (RFC 1950/1951), including the Adler-32 checksum. It is **not** a `.zip` archive.
 - The decoder inflates the whole data section into one buffer of the declared size. It MUST reject the container if the inflated size differs from the declared size, or if the zlib checksum fails.
-- Decoders SHOULD enforce a configurable maximum uncompressed size to guard against decompression bombs.
+- Decoders SHOULD enforce a configurable maximum uncompressed size to guard against decompression bombs. Encoders SHOULD apply the same limit, so that they don't write files that a decoder with default settings refuses. The reference implementation's default is 1 GiB (2^30 bytes) for both.
 
 Random access (§7) works on the inflated buffer. Compression costs one up-front inflate pass but doesn't change any other part of the format.
 
@@ -477,9 +519,10 @@ Example 1's almanac, encoding:
 
 ```
 2C B0                    magic
-00                       version 0
+01                       version 1
 01 00                    almanac ID 1
 10                       flags: C=1 (CRC trailer), I=1, W=2, not compressed
+FC 41 BF AD              schema fingerprint 0xADBF41FC (§4.8)
 
 00                       root identifier 0
 1D 00                    root object payload length = 29
@@ -499,7 +542,7 @@ Example 1's almanac, encoding:
 B4 FE 59 E7              CRC-32 of the 32 data-section bytes = 0xE759FEB4
 ```
 
-Total: 42 bytes (38 without the optional checksum), compared with 72 bytes of minified JSON.
+Total: 46 bytes (42 without the optional checksum), compared with 72 bytes of minified JSON.
 
 A Student roster (Example 2) root is a variable-count array of objects. It uses the "count not fixed, not packed" layout: `00 | len | N | end[0..N-1] | obj0 obj1 …`. Each `objᵢ` is a bare sequence of key blocks with no `len` of its own. Finding `firstName` of student 41 takes two table reads plus one key-block check.
 
@@ -507,7 +550,8 @@ A Student roster (Example 2) root is a variable-count array of objects. It uses 
 
 ## 9. Compatibility
 
-- Key identifiers come from almanac structure, so **any change to an almanac** (adding, removing or reordering properties, changing types) **can make existing files unreadable**. When an almanac changes, give it a new `$id`. The header check then rejects old files cleanly instead of misreading them.
+- Key identifiers come from almanac structure, so **any change to an almanac** (adding, removing or reordering properties, changing types) **can make existing files unreadable**. The fingerprint (§4.8) makes decoders reject such files cleanly instead of misreading them.
+- When an almanac changes, give it a new `$id` as well. An application can then tell old files from new ones by the header, and pick the right almanac for each.
 - Treat an almanac as immutable once files exist that use it. Keep old almanacs if old files must remain readable.
 - Decoders MUST reject unknown `version` values and nonzero reserved flag bits.
 
@@ -517,6 +561,7 @@ A Student roster (Example 2) root is a variable-count array of objects. It uses 
 
 Input must be treated as untrusted. A conforming decoder MUST:
 
+- reject a container whose almanac ID, fingerprint or identifier width doesn't match the almanac (§5.1, §5.2);
 - bounds-check every length, count, offset and table entry against its enclosing region;
 - reject offset tables that are not non-decreasing or whose last entry differs from the element region size;
 - reject out-of-range enum indices, invalid `bool` bytes, invalid presence tags and reserved codec tags;
@@ -530,7 +575,7 @@ A lazy reader (cursor) checks only the bytes it touches. A full-validation pass,
 
 ---
 
-## 11. Open questions (not in v0)
+## 11. Open questions (not in version `0x01`)
 
 1. **Schema evolution.** Explicit, stable key ids (e.g. `"$key": 12` on a property) would let almanacs grow without breaking old files.
 2. **Omitting ids for required properties.** Required properties could be stored in order without identifiers, saving `I` bytes each, at the cost of a second key-block form.

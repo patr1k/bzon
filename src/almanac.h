@@ -29,6 +29,7 @@ typedef struct bzal_block {
     uint32_t keys;            /* offset of bzal_key[key_count + 1]; entry 0 is unused */
     uint32_t node_count;
     uint32_t nodes;           /* offset of uint32_t[node_count]: every node, in build order */
+    uint32_t fingerprint;     /* schema fingerprint (SPEC §4.8) */
     uint8_t  id_width;        /* I: 1 or 2 */
     uint8_t  reserved[3];
 } bzal_block;
@@ -83,7 +84,7 @@ typedef struct bzal_key {
 } bzal_key;
 
 /* The layout must be identical on every platform with the same byte order. */
-_Static_assert(sizeof(bzal_block) == 48, "bzal_block layout");
+_Static_assert(sizeof(bzal_block) == 52, "bzal_block layout");
 _Static_assert(sizeof(bzal_node) == 56, "bzal_node layout");
 _Static_assert(sizeof(bzal_prop) == 12, "bzal_prop layout");
 _Static_assert(sizeof(bzal_def) == 8, "bzal_def layout");

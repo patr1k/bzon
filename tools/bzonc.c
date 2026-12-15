@@ -325,6 +325,7 @@ static void generate_header(const bzon_almanac *a, const char *input, const char
 
     ids_add(&ids, IDENT("%s_H", up.p), "the include guard");
     ids_add(&ids, IDENT("%s_ID", up.p), "the almanac ID");
+    ids_add(&ids, IDENT("%s_FINGERPRINT", up.p), "the schema fingerprint");
     if (!o->no_data) {
         ids_add(&ids, IDENT("%s_bzal", lo.p), "the embedded almanac");
         ids_add(&ids, IDENT("%s_load", lo.p), "the load function");
@@ -402,6 +403,8 @@ static void generate_header(const bzon_almanac *a, const char *input, const char
                  BZON_ALMANAC_LAYOUT_VERSION, hdr_lit);
     s_printf(&out, "#define %s_ID 0x%04xu   /* almanac ID, as written in container headers */\n",
              up.p, bzon_almanac_id(a));
+    s_printf(&out, "#define %s_FINGERPRINT 0x%08xu   /* schema fingerprint, likewise */\n",
+             up.p, bzon_almanac_fingerprint(a));
 
     if (nkeys) {
         s_puts(&out, "\n/* Key identifiers (SPEC 4.5), named by schema path. Use with bzon_cursor_key_id(). */\n");
@@ -523,6 +526,7 @@ static void dump(const bzon_almanac *a) {
     str out = { 0 };
     if (h->id_string) s_printf(&out, "almanac   %s\n", bzal_str(a, h->id_string));
     s_printf(&out, "id        0x%04x\n", h->almanac_id);
+    s_printf(&out, "schema    0x%08x (fingerprint)\n", h->fingerprint);
     s_printf(&out, "keys      %u (%u-byte key ids)\n", h->key_count, h->id_width);
     s_puts(&out, "root      ");
     describe(&out, a, bzal_node_at(a, h->root));

@@ -8,6 +8,7 @@
  *   bzon inspect  -a ALMANAC in.bzon  [--depth N] [--items N]
  *   bzon validate -a ALMANAC in.bzon  [--utf8]
  *
+ * Every command takes --max-size SIZE, the limit on inflated data.
  * ALMANAC is a JSON almanac or a .bzal file. "-" reads stdin or writes stdout.
  * Exit codes: 0 success, 1 invalid input or failure, 2 usage error.
  */
@@ -29,6 +30,7 @@ typedef struct args {
     int         level;
     long        depth;     /* inspect: -1 = unlimited */
     long        items;     /* inspect: elements shown per array */
+    uint64_t    max_size;  /* max_uncompressed_size, 0 = the library's default */
 } args;
 
 static void usage(FILE *f) {
@@ -49,6 +51,7 @@ static void usage(FILE *f) {
             "  --pretty                indented JSON\n"
             "  --utf8                  also check that strings are valid UTF-8\n"
             "  --raw                   get: write a string's or blob's bytes, not JSON\n"
+            "  --max-size SIZE         limit on inflated data, e.g. 500M or 4G (default 1G)\n"
             "  --depth N, --items N    inspect: nesting shown, elements shown per array (10)\n");
 }
 
@@ -57,6 +60,23 @@ static long number_arg(const char *opt, const char *v, long lo, long hi) {
     long n = strtol(v, &end, 10);
     if (!*v || *end || n < lo || n > hi) die(EXIT_USAGE, "%s needs a number from %ld to %ld", opt, lo, hi);
     return n;
+}
+
+/* A positive byte count with an optional K, M or G (powers of 1024). */
+static uint64_t size_arg(const char *opt, const char *v) {
+    uint64_t n = 0;
+    const char *p = v;
+    bool ok = *p >= '0' && *p <= '9';
+    for (; *p >= '0' && *p <= '9'; p++) {
+        unsigned d = (unsigned)(*p - '0');
+        if (n > (UINT64_MAX - d) / 10) ok = false;
+        else n = n * 10 + d;
+    }
+    unsigned shift = *p == 'K' ? 10 : *p == 'M' ? 20 : *p == 'G' ? 30 : 0;
+    if (shift) p++;
+    if (!ok || *p || n == 0 || n > UINT64_MAX >> shift)
+        die(EXIT_USAGE, "%s needs a size such as 1000000, 500M or 4G", opt);
+    return n << shift;
 }
 
 /* "IN: error: message (at /path, byte N)" */
@@ -72,7 +92,7 @@ static int cmd_encode(const args *a, const bzon_almanac *alm) {
     if (!a->output) die(EXIT_USAGE, "encode needs -o FILE (or -o - for stdout)");
     size_t len;
     char *json = read_file(a->input, &len);
-    bzon_encode_opts eo = { 0, a->level, 0 };
+    bzon_encode_opts eo = { 0, a->level, 0, a->max_size };
     if (a->z) eo.flags |= BZON_ENC_COMPRESS;
     if (a->no_checksum) eo.flags |= BZON_ENC_NO_CHECKSUM;
     if (a->no_value_z) eo.flags |= BZON_ENC_NO_VALUE_COMPRESSION;
@@ -97,6 +117,7 @@ static int cmd_decode(const args *a, const bzon_almanac *alm) {
     char *data = read_file(a->input, &len);
     bzon_decode_opts o;
     memset(&o, 0, sizeof o);
+    o.max_uncompressed_size = a->max_size;
     o.validate_utf8 = a->utf8;
     bzon_buffer out = { 0 };
     bzon_error e;
@@ -116,6 +137,7 @@ static int cmd_validate(const args *a, const bzon_almanac *alm) {
     char *data = read_file(a->input, &len);
     bzon_decode_opts o;
     memset(&o, 0, sizeof o);
+    o.max_uncompressed_size = a->max_size;
     o.validate = true;
     o.validate_utf8 = a->utf8;
     bzon_reader *r;
@@ -137,6 +159,7 @@ static int cmd_get(const args *a, const bzon_almanac *alm) {
     char *data = read_file(a->input, &len);
     bzon_decode_opts o;
     memset(&o, 0, sizeof o);
+    o.max_uncompressed_size = a->max_size;
     o.validate_utf8 = a->utf8;
     bzon_reader *r;
     bzon_error e;
@@ -364,8 +387,12 @@ static int cmd_inspect(const args *a, const bzon_almanac *alm) {
     size_t len;
     uint8_t *data = (uint8_t *)read_file(a->input, &len);
     printf("container  %s, %zu bytes\n", a->input, len);
-    if (len < 6 || data[0] != 0x2C || data[1] != 0xB0) {
+    if (len < BZON_HEADER_SIZE || data[0] != 0x2C || data[1] != 0xB0) {
         printf("header     not a BZON container\n");
+        return EXIT_INVALID;
+    }
+    if (data[2] != BZON_FORMAT_VERSION) {
+        printf("header     version %u, but this tool reads version %d\n", data[2], BZON_FORMAT_VERSION);
         return EXIT_INVALID;
     }
     uint8_t flags = data[5];
@@ -376,18 +403,24 @@ static int cmd_inspect(const args *a, const bzon_almanac *alm) {
            iw, z ? ", compressed" : "", crc ? ", CRC-32" : "");
     if (id != bzon_almanac_id(alm))
         printf("           the given almanac's ID is 0x%04x\n", bzon_almanac_id(alm));
-    if (crc && len >= 10) {
+    uint32_t fp = (uint32_t)bzon_get_le(data + BZON_HEADER_FINGERPRINT, 4);
+    printf("schema     0x%08x (%s)\n", fp,
+           fp == bzon_almanac_fingerprint(alm) ? "matches" : "does NOT match the given almanac");
+    if (crc && len >= BZON_HEADER_SIZE + 4) {
         uint32_t stored = (uint32_t)bzon_get_le(data + len - 4, 4);
         printf("checksum   0x%08x (%s)\n", stored,
-               stored == bzon_crc32(0, data + 6, len - 10) ? "matches" : "does NOT match");
+               stored == bzon_crc32(0, data + BZON_HEADER_SIZE, len - BZON_HEADER_SIZE - 4) ? "matches" : "does NOT match");
     }
-    if (z && len >= 6 + w)
+    if (z && len >= BZON_HEADER_SIZE + w)
         printf("data       zlib stream of %zu bytes, inflating to %llu; offsets below are in the inflated data\n",
-               len - 6 - w, (unsigned long long)bzon_get_le(data + 6, w));
+               len - BZON_HEADER_SIZE - w, (unsigned long long)bzon_get_le(data + BZON_HEADER_SIZE, w));
 
+    bzon_decode_opts o;
+    memset(&o, 0, sizeof o);
+    o.max_uncompressed_size = a->max_size;
     bzon_reader *r;
     bzon_error e;
-    if (bzon_reader_open(alm, data, len, NULL, NULL, &r, &e) != BZON_OK) {
+    if (bzon_reader_open(alm, data, len, &o, NULL, &r, &e) != BZON_OK) {
         report(a->input, &e);
         return EXIT_INVALID;
     }
@@ -397,8 +430,6 @@ static int cmd_inspect(const args *a, const bzon_almanac *alm) {
     free(x.path.p);
     bzon_reader_close(r);
 
-    bzon_decode_opts o;
-    memset(&o, 0, sizeof o);
     o.validate = true;
     o.validate_utf8 = a->utf8;
     int rc = 0;
@@ -449,6 +480,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "--pretty")) a.pretty = true;
         else if (!strcmp(arg, "--utf8")) a.utf8 = true;
         else if (!strcmp(arg, "--raw")) a.raw = true;
+        else if (!strcmp(arg, "--max-size")) a.max_size = size_arg(arg, NEXT());
         else if (!strcmp(arg, "--depth")) a.depth = number_arg(arg, NEXT(), 0, 100000);
         else if (!strcmp(arg, "--items")) a.items = number_arg(arg, NEXT(), 0, 1000000000);
         else if (arg[0] == '-' && arg[1] && !(which == 2 && npos == 1)) die(EXIT_USAGE, "unknown option %s", arg);

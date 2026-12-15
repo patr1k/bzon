@@ -8,6 +8,10 @@
 
 #define bzon_memcpy memcpy
 
+/* Size of a container's header; the fingerprint is its last 4 bytes (SPEC §5.1). */
+#define BZON_HEADER_SIZE      10u
+#define BZON_HEADER_FINGERPRINT 6u
+
 /* 32-bit FNV-1a (SPEC §4.6). Also used for name lookup tables. */
 uint32_t bzon_fnv1a32(const void *data, size_t len);
 

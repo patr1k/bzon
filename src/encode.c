@@ -43,6 +43,8 @@ typedef struct enc {
     uint64_t            max_field[4];   /* largest W-byte field for W = 2, 3, 4, 5 */
 
     /* Per-value compression. */
+    uint64_t            max_usize;  /* max_uncompressed_size */
+    uint64_t            inflated;   /* total uncompressed size of deflated values */
     bool                value_z;    /* deflate values of `compress` fields */
     int                 level;
     const bzon_allocator *al;
@@ -258,8 +260,9 @@ static bool compress_value(enc *c, const frame *f, const bzal_node *t, const bzo
                            size_t len, const bzon_buffer **out) {
     if (c->zn == c->zcap) {
         size_t ncap = c->zcap ? c->zcap * 2 : 16;
-        bzon_buffer *nz = (bzon_buffer *)c->al->realloc(c->al->ctx, c->zv, c->zcap * sizeof *nz,
-                                                        ncap * sizeof *nz);
+        bzon_buffer *nz = c->zv
+            ? (bzon_buffer *)c->al->realloc(c->al->ctx, c->zv, c->zcap * sizeof *nz, ncap * sizeof *nz)
+            : (bzon_buffer *)c->al->alloc(c->al->ctx, ncap * sizeof *nz);
         if (!nz) return fail(c, f, BZON_E_NOMEM, "out of memory");
         c->zv = nz;
         c->zcap = ncap;
@@ -322,6 +325,12 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
             const bzon_buffer *z;
             if (!compress_value(c, f, t, v, (size_t)len, &z)) return false;
             if (z->size) {   /* codec 0x01: uncompressed size (uW), then the stream */
+                /* The decoder counts the same total (decode.c): never write a container
+                 * that it would refuse. */
+                if (len > c->max_usize - c->inflated)
+                    return fail(c, f, BZON_E_LIMIT, "compressed values exceed max_uncompressed_size "
+                                "(%llu bytes)", (unsigned long long)c->max_usize);
+                c->inflated += len;
                 note_field(c, (lin){ len, 0 });
                 return add(c, f, p, 1 + (uint64_t)z->size, 1);
             }
@@ -543,7 +552,6 @@ static void write_value(enc *c, const bzon_value *v, const bzal_node *n, bool fr
 /* Entry points                                                              */
 /* ------------------------------------------------------------------------ */
 
-#define HEADER_SIZE 6u
 #define KNOWN_FLAGS (BZON_ENC_COMPRESS | BZON_ENC_IGNORE_UNKNOWN | BZON_ENC_NO_CHECKSUM | \
                      BZON_ENC_NO_VALUE_COMPRESSION)
 
@@ -557,6 +565,7 @@ static void put_header(enc *c, bool z, bool crc) {
     put(c, BZON_FORMAT_VERSION, 1);
     put(c, bzon_almanac_id(c->a), 2);
     put(c, (crc ? 0x10u : 0u) | (c->id_width == 2 ? 0x08u : 0u) | ((c->w - 2) << 1) | (z ? 1u : 0u), 1);
+    put(c, bzon_almanac_fingerprint(c->a), 4);
 }
 
 static bzon_status encode_all(enc *c, const bzon_value *root, bool z, bzon_buffer *out) {
@@ -573,12 +582,17 @@ static bzon_status encode_all(enc *c, const bzon_value *root, bool z, bzon_buffe
     if (w > 5) return limit_error(c);
     c->w = w;
     uint64_t data = c->id_width + rs.a + rs.b * w;
-    if (data > SIZE_MAX - HEADER_SIZE - 4) return limit_error(c);
+    if (data > SIZE_MAX - BZON_HEADER_SIZE - 4) return limit_error(c);
+    if (z && data > c->max_usize) {
+        bzon_set_error(c->err, BZON_E_LIMIT, NULL, "uncompressed size exceeds max_uncompressed_size "
+                       "(%llu bytes)", (unsigned long long)c->max_usize);
+        return BZON_E_LIMIT;
+    }
     bool crc = !z && !(c->flags & BZON_ENC_NO_CHECKSUM);
     size_t before = out->size;
 
     if (!z) {
-        size_t total = HEADER_SIZE + (size_t)data + (crc ? 4 : 0);
+        size_t total = BZON_HEADER_SIZE + (size_t)data + (crc ? 4 : 0);
         if (!bzon_buf_reserve(out, total)) {
             bzon_set_error(c->err, BZON_E_NOMEM, NULL, "out of memory");
             return BZON_E_NOMEM;
@@ -587,7 +601,7 @@ static bzon_status encode_all(enc *c, const bzon_value *root, bool z, bzon_buffe
         put_header(c, false, crc);
         put(c, 0, c->id_width);                      /* root identifier */
         write_value(c, root, root_node, true);
-        if (crc) put(c, bzon_crc32(0, c->out + HEADER_SIZE, (size_t)data), 4);
+        if (crc) put(c, bzon_crc32(0, c->out + BZON_HEADER_SIZE, (size_t)data), 4);
         if (c->pos != total) goto internal;
         out->size += c->pos;
         return BZON_OK;
@@ -595,7 +609,7 @@ static bzon_status encode_all(enc *c, const bzon_value *root, bool z, bzon_buffe
 
     /* Z=1: header, uncompressed size (uW), zlib stream of the data section. */
     uint8_t *tmp = (uint8_t *)c->al->alloc(c->al->ctx, (size_t)data);
-    if (!tmp || !bzon_buf_reserve(out, HEADER_SIZE + w)) {
+    if (!tmp || !bzon_buf_reserve(out, BZON_HEADER_SIZE + w)) {
         if (tmp) c->al->free(c->al->ctx, tmp, (size_t)data);
         bzon_set_error(c->err, BZON_E_NOMEM, NULL, "out of memory");
         return BZON_E_NOMEM;
@@ -631,7 +645,7 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
         bzon_set_error(err, BZON_E_ARG, NULL, "`a`, `root` or `out` is NULL");
         return BZON_E_ARG;
     }
-    bzon_encode_opts o = { 0, -1, 0 };
+    bzon_encode_opts o = { 0, -1, 0, 0 };
     if (opts) o = *opts;
     if ((o.flags & ~(uint32_t)KNOWN_FLAGS) || o.level < -1 || o.level > 9 ||
         o.max_depth > BZON_MAX_DEPTH_LIMIT) {
@@ -658,6 +672,7 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
     c.a = a;
     c.flags = o.flags;
     c.max_depth = o.max_depth ? o.max_depth : BZON_DEFAULT_MAX_DEPTH;
+    c.max_usize = o.max_uncompressed_size ? o.max_uncompressed_size : BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE;
     c.id_width = bzon_almanac_id_width(a);
     c.err = err;
     c.al = al;

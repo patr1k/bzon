@@ -48,7 +48,7 @@ static int check_input(const uint8_t *data, size_t size) {
     if (ws == BZON_OK) FZ_CHECK(fz_same(&j1, &j2));
 
     if (o.validate_utf8) {
-        bzon_encode_opts eo = { 0, -1, BZON_MAX_DEPTH_LIMIT };
+        bzon_encode_opts eo = { 0, -1, BZON_MAX_DEPTH_LIMIT, 0 };
         bzon_buffer b1 = { 0 }, b2 = { 0 };
         bzon_error ee;
         bzon_status es = bzon_encode(a, root, &eo, &b1, &ee);

@@ -34,8 +34,8 @@ uint8_t *fz_fix_crc(const uint8_t *data, size_t size, bool bzal) {
         at = 12, from = 32, len = size - 32;
     } else {
         /* Only stored containers with C=1 have a trailer. */
-        if (size < 10 || data[0] != 0x2C || data[1] != 0xB0 || (data[5] & 0x11) != 0x10) return NULL;
-        at = size - 4, from = 6, len = size - 10;
+        if (size < BZON_HEADER_SIZE + 4 || data[0] != 0x2C || data[1] != 0xB0 || (data[5] & 0x11) != 0x10) return NULL;
+        at = size - 4, from = BZON_HEADER_SIZE, len = size - BZON_HEADER_SIZE - 4;
     }
     uint32_t crc = bzon_crc32(0, data + from, len);
     if (bzon_get_le(data + at, 4) == crc) return NULL;

@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
         char *json = slurp(docs[i].file, &len);
         const bzon_almanac *a = fz_almanac(docs[i].alm);
         for (size_t v = 0; v < sizeof variants / sizeof variants[0]; v++) {
-            bzon_encode_opts eo = { variants[v].flags, -1, 0 };
+            bzon_encode_opts eo = { variants[v].flags, -1, 0, 0 };
             bzon_buffer b = { 0 };
             bzon_error e;
             if (bzon_encode_json(a, json, len, &eo, &b, &e) != BZON_OK) {

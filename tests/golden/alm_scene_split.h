@@ -5,11 +5,12 @@
 #include <bzon.h>
 
 /* Fails at build time, not at runtime, if libbzon's layout changed since generation. */
-#if BZON_ALMANAC_LAYOUT_VERSION != 1
+#if BZON_ALMANAC_LAYOUT_VERSION != 2
 #error "alm_scene_split.h is stale: regenerate it with this libbzon's bzonc"
 #endif
 
 #define ALM_SCENE_SPLIT_ID 0x6d93u   /* almanac ID, as written in container headers */
+#define ALM_SCENE_SPLIT_FINGERPRINT 0x9feb1d32u   /* schema fingerprint, likewise */
 
 /* Key identifiers (SPEC 4.5), named by schema path. Use with bzon_cursor_key_id(). */
 #define ALM_SCENE_SPLIT_KEY_NODE_NAME     1u

@@ -1,6 +1,6 @@
-# libbzon C API (design)
+# libbzon C API
 
-This is the planned public API of `libbzon`. It is a design to build against, not yet a frozen ABI. Names and signatures may change before 1.0. The binary format is defined in [SPEC.md](SPEC.md).
+This is the public API of `libbzon`. The ABI is not frozen yet: names and signatures may change before 1.0. The binary format is stable (version `0x01`). The binary format is defined in [SPEC.md](SPEC.md).
 
 ## Overview
 
@@ -29,7 +29,8 @@ typedef enum bzon_status {
     BZON_E_NOMEM,            /* allocation failed */
     BZON_E_ARG,              /* invalid argument (NULL where not allowed, etc.) */
     BZON_E_ALMANAC,          /* almanac is invalid (bad keyword, bad $ref, infinite type, >65535 keys...) */
-    BZON_E_ALMANAC_MISMATCH, /* container's almanac ID or identifier width doesn't match */
+    BZON_E_ALMANAC_MISMATCH, /* container's almanac ID, fingerprint or identifier width
+                                doesn't match */
     BZON_E_FORMAT,           /* container is malformed or corrupt */
     BZON_E_VERSION,          /* unknown format version or reserved flag set */
     BZON_E_UNSUPPORTED,      /* e.g. compressed container but built without zlib */
@@ -75,7 +76,7 @@ typedef struct bzon_buffer {
 void bzon_buffer_free(bzon_buffer *buf);
 ```
 
-The functions pass old and new sizes so that arena and pool allocators, which are common in game engines, don't need to keep their own size headers.
+The functions pass old and new sizes so that arena and pool allocators, which are common in game engines, don't need to keep their own size headers. The library never passes a `NULL` pointer to `realloc` or `free`.
 
 ## Almanac
 
@@ -158,6 +159,7 @@ bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *al
 void        bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
 
 uint16_t bzon_almanac_id(const bzon_almanac *a);
+uint32_t bzon_almanac_fingerprint(const bzon_almanac *a);           /* SPEC §4.8 */
 unsigned bzon_almanac_id_width(const bzon_almanac *a);              /* I: 1 or 2 (SPEC §5.2) */
 unsigned bzon_almanac_key_count(const bzon_almanac *a);             /* highest key identifier */
 uint16_t bzon_almanac_id_from_string(const char *s, size_t len);      /* SPEC §4.6 */
@@ -394,6 +396,8 @@ typedef struct bzon_encode_opts {
     uint32_t flags;
     int      level;      /* zlib level 0-9, -1 = default */
     uint32_t max_depth;  /* nesting of arrays and objects; 0 = 256, at most 4096 */
+    uint64_t max_uncompressed_size;  /* 0 = 1 GiB: fail with BZON_E_LIMIT rather than write
+                                        a container that inflates to more */
 } bzon_encode_opts;      /* NULL = defaults (no compression) */
 
 /* Values of `compress` fields are deflated first, and kept raw unless that saves bytes
@@ -480,11 +484,12 @@ For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -
 #include <bzon.h>
 
 /* Fails at build time, not at runtime, if libbzon's layout changed since generation. */
-#if BZON_ALMANAC_LAYOUT_VERSION != 1
+#if BZON_ALMANAC_LAYOUT_VERSION != 2
 #error "alm_scene.h is stale: regenerate it with this libbzon's bzonc"
 #endif
 
-#define ALM_SCENE_ID  0x6d93u          /* almanac ID, as written in container headers */
+#define ALM_SCENE_ID 0x6d93u   /* almanac ID, as written in container headers */
+#define ALM_SCENE_FINGERPRINT 0x9feb1d32u   /* schema fingerprint, likewise */
 
 /* Key identifiers (SPEC 4.5), named by schema path. Use with bzon_cursor_key_id(). */
 #define ALM_SCENE_KEY_NODE_NAME     1u
@@ -494,7 +499,7 @@ For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -
 
 /* The compiled almanac (.bzal file), 8-byte aligned for in-place loading. */
 BZON_ALIGNED(8) static const unsigned char alm_scene_bzal[920] = {
-    0x42, 0x5a, 0x41, 0x4c, 0x01, 0x00, 0x01, 0x00, 0x93, 0x6d, 0x00, 0x00,
+    0x42, 0x5a, 0x41, 0x4c, 0x02, 0x00, 0x01, 0x00, 0x93, 0x6d, 0x00, 0x00,
     /* ... */
 };
 
@@ -525,7 +530,7 @@ Naming rules:
 - **Enum constants** are `PREFIX_<FIELD>_<VALUE>`, and the type is `prefix_<field>`. FIELD is the name of the property that holds the enum, also through arrays (`tags: {items: {enum: …}}` gives `TAGS`). It is the definition's name for an enum that is itself a `$defs` entry, and `ROOT` for an enum root. A property that refers to a `$defs` enum uses that definition's type, which is emitted once.
 - Enums with the same FIELD and the same values (say `status` in two objects) are emitted once. If their values differ, `bzonc` fails and names both.
 - Characters other than ASCII letters and digits become `_`, one per character (so `état` gives `_TAT`). If the whole prefix starts with a digit, it gets a `_` in front. Name parts are upper-cased as they are, so `projectId` gives `PROJECTID`.
-- If two generated names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix. This covers keys, enum constants, enum types, and the fixed names (`PREFIX_ID`, `PREFIX_H`, `prefix_bzal`, `prefix_load`).
+- If two generated names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix. This covers keys, enum constants, enum types, and the fixed names (`PREFIX_ID`, `PREFIX_FINGERPRINT`, `PREFIX_H`, `prefix_bzal`, `prefix_load`).
 
 Other properties of the header:
 
@@ -580,10 +585,11 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
 `-a` accepts either a JSON almanac or a `.bzal` file. `-` reads stdin or writes stdout.
 
 - **Exit codes:** 0 success, 1 invalid input, 2 usage error.
+- **`--max-size SIZE`** works with every command. It sets `max_uncompressed_size`, the limit on inflated data (default 1 GiB), for example `--max-size 4G`. A file encoded with a higher limit needs it for reading too.
 - **`encode`** writes only on success. It takes `-z`/`--compress`, `--level N`, `--no-checksum`, `--no-value-compression` and `--ignore-unknown`. Errors point into the JSON as `file:line:column: error: message (at /path)`.
 - **`decode`** and **`validate`** report errors in containers as `file: error: message (at /path, byte N)`. Offsets in a compressed container count in its inflated layout. `--utf8` also checks strings.
 - **`get`** reads lazily: only the path and the subtree it selects are checked. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
-- **`inspect`** decodes the header by hand, so it can describe broken files. It checks the CRC-32 trailer, then lists every value as `offset size path value`:
+- **`inspect`** decodes the header by hand, so it can describe broken files. It checks the schema fingerprint and the CRC-32 trailer, then lists every value as `offset size path value`:
   - the offset is where the value's payload starts;
   - the value shows key ids, the array layout, and the stored versus inflated size of compressed values;
   - `--depth N` limits nesting, and `--items N` limits elements per array (default 10).

@@ -5,6 +5,7 @@
 #include <bzon.h>
 
 #define ALM_BIOS_ID 0x5226u   /* almanac ID, as written in container headers */
+#define ALM_BIOS_FINGERPRINT 0xdf9319d4u   /* schema fingerprint, likewise */
 
 /* Key identifiers (SPEC 4.5), named by schema path. Use with bzon_cursor_key_id(). */
 #define ALM_BIOS_KEY_NAME     1u

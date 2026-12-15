@@ -63,6 +63,10 @@ static inline void *c_alloc(void *ctx, size_t size) {
 
 static inline void *c_realloc(void *ctx, void *p, size_t old_size, size_t new_size) {
     counting *c = (counting *)ctx;
+    if (!p) {            /* the library promises not to do this (bzon.h, bzon_allocator) */
+        fprintf(stderr, "realloc called with a NULL pointer\n");
+        abort();
+    }
     if (c->calls++ == c->fail_at) return NULL;
     void *q = realloc(p, new_size);
     if (q) c->live += (long)new_size - (long)old_size;

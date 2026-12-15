@@ -59,19 +59,20 @@ static int enc_matches(const char *alm_json, const char *value, uint8_t flags, c
     if (!a) return 0;
     bzon_buffer out = { 0 };
     bzon_error e;
-    bzon_encode_opts o = { BZON_ENC_NO_CHECKSUM, -1, 0 };
+    bzon_encode_opts o = { BZON_ENC_NO_CHECKSUM, -1, 0, 0 };
     bzon_status st = bzon_encode_json(a, value, strlen(value), &o, &out, &e);
     int ok = 0;
     if (st != BZON_OK) {
         fprintf(stderr, "  encode error %s: %s at %s\n", bzon_status_str(st), e.message, e.path);
     } else {
         uint8_t want[1024];
-        size_t n = unhex(data_hex, want + 6);
-        want[0] = 0x2C; want[1] = 0xB0; want[2] = 0; want[3] = 7; want[4] = 0; want[5] = flags;
-        ok = out.size == n + 6 && memcmp(out.data, want, n + 6) == 0;
+        size_t n = unhex(data_hex, want + 10);
+        want[0] = 0x2C; want[1] = 0xB0; want[2] = 1; want[3] = 7; want[4] = 0; want[5] = flags;
+        bzon_put_le(want + 6, bzon_almanac_fingerprint(a), 4);
+        ok = out.size == n + 10 && memcmp(out.data, want, n + 10) == 0;
         if (!ok) {
             print_hex("got ", out.data, out.size);
-            print_hex("want", want, n + 6);
+            print_hex("want", want, n + 10);
         }
     }
     bzon_buffer_free(&out);
@@ -90,7 +91,7 @@ static const char address_almanac[] =
     "\"zip_ext\": {\"type\": \"string\", \"length\": 4}}}";
 
 static const char spec8_hex[] =
-    "2C B0 00 01 00 10"
+    "2C B0 01 01 00 10 FC 41 BF AD"
     "00 1D 00"
     "01 09 00 31 20 4D 61 69 6E 20 53 74"
     "02 06 00 44 65 6E 76 65 72"
@@ -103,16 +104,16 @@ static void test_spec_example(void) {
     CHECK(a);
     uint8_t want[64];
     size_t n = unhex(spec8_hex, want);
-    CHECK_EQ(n, 42);
+    CHECK_EQ(n, 46);
 
     /* From JSON. */
     const char *json = "{ \"streetAddress\": \"1 Main St\", \"city\": \"Denver\", \"state\": \"CO\", \"zip\": \"80202\" }";
     bzon_buffer out = { 0 };
     bzon_error e;
     CHECK_EQ(bzon_encode_json(a, json, strlen(json), NULL, &out, &e), BZON_OK);
-    CHECK_EQ(out.size, 42);
-    CHECK(memcmp(out.data, want, 42) == 0);
-    CHECK_EQ(bzon_crc32(0, out.data + 6, 32), 0xE759FEB4u);
+    CHECK_EQ(out.size, 46);
+    CHECK(memcmp(out.data, want, 46) == 0);
+    CHECK_EQ(bzon_crc32(0, out.data + 10, 32), 0xE759FEB4u);
 
     /* From a tree built in C, in a different member order. */
     bzon_doc *d = bzon_doc_new(NULL);
@@ -123,16 +124,16 @@ static void test_spec_example(void) {
     CHECK_EQ(bzon_object_set(root, "streetAddress", bzon_new_string(d, "1 Main St", 9)), BZON_OK);
     bzon_buffer out2 = { 0 };
     CHECK_EQ(bzon_encode(a, root, NULL, &out2, &e), BZON_OK);
-    CHECK_EQ(out2.size, 42);
-    CHECK(memcmp(out2.data, want, 42) == 0);
+    CHECK_EQ(out2.size, 46);
+    CHECK(memcmp(out2.data, want, 46) == 0);
 
-    /* Without the checksum: 38 bytes, C flag clear. */
+    /* Without the checksum: 42 bytes, C flag clear. */
     bzon_buffer out3 = { 0 };
-    bzon_encode_opts o = { BZON_ENC_NO_CHECKSUM, -1, 0 };
+    bzon_encode_opts o = { BZON_ENC_NO_CHECKSUM, -1, 0, 0 };
     CHECK_EQ(bzon_encode(a, root, &o, &out3, &e), BZON_OK);
-    CHECK_EQ(out3.size, 38);
+    CHECK_EQ(out3.size, 42);
     CHECK_EQ(out3.data[5], 0x00);
-    CHECK(memcmp(out3.data + 6, want + 6, 32) == 0);
+    CHECK(memcmp(out3.data + 6, want + 6, 36) == 0);
 
     bzon_buffer_free(&out);
     bzon_buffer_free(&out2);
@@ -308,8 +309,8 @@ static void test_widths(void) {
         CHECK_EQ(bzon_encode(a, root, NULL, &out, &e), BZON_OK);
         unsigned w = k ? 3 : 2;
         CHECK_EQ(out.data[5], flags[k]);
-        CHECK_EQ(out.size, 6 + 1 + w + 1 + w + sizes[k] + 4);
-        CHECK_EQ(bzon_get_le(out.data + 7, w), 1 + w + sizes[k]);
+        CHECK_EQ(out.size, 10 + 1 + w + 1 + w + sizes[k] + 4);
+        CHECK_EQ(bzon_get_le(out.data + 11, w), 1 + w + sizes[k]);
         bzon_buffer_free(&out);
         bzon_doc_free(d);
     }
@@ -324,9 +325,9 @@ static void test_widths(void) {
     bzon_buffer out = { 0 };
     CHECK_EQ(bzon_encode(a, arr, NULL, &out, NULL), BZON_OK);
     CHECK_EQ(out.data[5], 0x12);                       /* W = 3 */
-    CHECK_EQ(out.size, 6 + 1 + 3 + 3 + 4);             /* root id, len, N, CRC */
-    CHECK_EQ(bzon_get_le(out.data + 7, 3), 3);
-    CHECK_EQ(bzon_get_le(out.data + 10, 3), 65536);
+    CHECK_EQ(out.size, 10 + 1 + 3 + 3 + 4);             /* root id, len, N, CRC */
+    CHECK_EQ(bzon_get_le(out.data + 11, 3), 3);
+    CHECK_EQ(bzon_get_le(out.data + 14, 3), 65536);
     bzon_buffer_free(&out);
     bzon_doc_free(d);
     bzon_almanac_free(a);
@@ -457,9 +458,10 @@ static void test_tree_errors(void) {
     size_t before = out.size;
     CHECK_EQ(bzon_encode(a, o, NULL, &out, &e), BZON_E_TYPE);
     CHECK_EQ(out.size, before);
-    bzon_encode_opts ig = { BZON_ENC_IGNORE_UNKNOWN | BZON_ENC_NO_CHECKSUM, -1, 0 };
+    bzon_encode_opts ig = { BZON_ENC_IGNORE_UNKNOWN | BZON_ENC_NO_CHECKSUM, -1, 0, 0 };
     CHECK_EQ(bzon_encode(a, o, &ig, &out, &e), BZON_OK);
-    uint8_t want[] = { 0x2C, 0xB0, 0, 7, 0, 0, 0, 2, 0, 1, 3 };
+    uint8_t want[] = { 0x2C, 0xB0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 3 };
+    bzon_put_le(want + 6, bzon_almanac_fingerprint(a), 4);
     CHECK_EQ(out.size - before, sizeof want);
     CHECK(memcmp(out.data + before, want, sizeof want) == 0);
 
@@ -467,13 +469,13 @@ static void test_tree_errors(void) {
     CHECK_EQ(bzon_encode(NULL, o, NULL, &out, &e), BZON_E_ARG);
     CHECK_EQ(bzon_encode(a, NULL, NULL, &out, &e), BZON_E_ARG);
     CHECK_EQ(bzon_encode(a, o, NULL, NULL, &e), BZON_E_ARG);
-    bzon_encode_opts bad = { 1u << 7, -1, 0 };
+    bzon_encode_opts bad = { 1u << 7, -1, 0, 0 };
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_ARG);
-    bad = (bzon_encode_opts){ 0, 10, 0 };
+    bad = (bzon_encode_opts){ 0, 10, 0, 0 };
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_ARG);
-    bad = (bzon_encode_opts){ 0, -1, BZON_MAX_DEPTH_LIMIT + 1 };
+    bad = (bzon_encode_opts){ 0, -1, BZON_MAX_DEPTH_LIMIT + 1, 0 };
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_ARG);
-    bad = (bzon_encode_opts){ BZON_ENC_COMPRESS, -1, 0 };
+    bad = (bzon_encode_opts){ BZON_ENC_COMPRESS, -1, 0, 0 };
 #ifdef BZON_HAVE_ZLIB
     CHECK_EQ(bzon_encode(a, o, &bad, &out, &e), BZON_E_TYPE);   /* the unknown key */
 #else
@@ -509,7 +511,7 @@ static void test_depth(void) {
         } else {
             CHECK_EQ(st, BZON_E_LIMIT);
             CHECK(strstr(e.message, "nesting is deeper than 256"));
-            bzon_encode_opts o = { 0, -1, 1000 };
+            bzon_encode_opts o = { 0, -1, 1000, 0 };
             CHECK_EQ(bzon_encode_json(a, (const char *)j.data, j.size, &o, &out, &e), BZON_OK);
         }
         bzon_buffer_free(&out);
@@ -544,9 +546,9 @@ static void encode_sample(const char *name, size_t *json_size, size_t *bzon_size
     if (bzon_almanac_from_json(atext, alen, NULL, &a, &e) == BZON_OK) {
         bzon_buffer out = { 0 };
         if (bzon_encode_json(a, jtext, jlen, NULL, &out, &e) == BZON_OK &&
-            out.size > 10 && out.data[5] == (0x10 | ((out.data[5] >> 1 & 3) << 1)) &&
+            out.size > 14 && out.data[5] == (0x10 | ((out.data[5] >> 1 & 3) << 1)) &&
             bzon_get_le(out.data + out.size - 4, 4) ==
-                bzon_crc32(0, out.data + 6, out.size - 10)) {
+                bzon_crc32(0, out.data + 10, out.size - 14)) {
             *json_size = jlen;
             *bzon_size = out.size;
         } else {

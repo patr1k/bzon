@@ -35,7 +35,7 @@ run(1 "^$" "bad\\.almanac\\.json:5:20: error: unknown type \"u33\".* \\(at /prop
 run(1 "^$" "cannot open" "${D}/missing.almanac.json" --check)
 
 # --dump
-run(0 "id        0x6d93\n.*\\$defs/vec3  array, fixed 12 bytes\n.*    3  #/\\$defs/node/mesh +string, nullable\n"
+run(0 "id        0x6d93\nschema    0x9feb1d32 \\(fingerprint\\)\n.*\\$defs/vec3  array, fixed 12 bytes\n.*    3  #/\\$defs/node/mesh +string, nullable\n"
     "^$" "${D}/scene.almanac.json" --dump)
 
 # Usage errors: exit 2.

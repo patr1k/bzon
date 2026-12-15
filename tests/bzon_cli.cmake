@@ -73,28 +73,53 @@ run(1 "^$" "/99: no such value" get -a "${A}" "${WORK}/e.bzon" /99)
 run(2 "^$" "--raw needs a string or blob" get -a "${A}" "${WORK}/e.bzon" /0 --raw)
 
 # inspect
-run(0 "header     version 0, almanac 0x2abb, flags 0x10: W=2 I=1, CRC-32\nchecksum   0x[0-9a-f]+ \\(matches\\).*\n +38 +10  /0/employee/name +string, 10 bytes \"Jodi Reyes\" \\(key 3\\)\n.*\\.\\.\\. 4 more elements\n\nvalid\n$"
+run(0 "header     version 1, almanac 0x2abb, flags 0x10: W=2 I=1, CRC-32\nschema     0xa6a811b0 \\(matches\\)\nchecksum   0x[0-9a-f]+ \\(matches\\).*\n +42 +10  /0/employee/name +string, 10 bytes \"Jodi Reyes\" \\(key 3\\)\n.*\\.\\.\\. 4 more elements\n\nvalid\n$"
     "^$" inspect -a "${A}" "${WORK}/e.bzon" --items 2)
 if(ZLIB)
     # The inflated data section is the stored container without its header and CRC-32.
     file(SIZE "${WORK}/e.bzon" stored_size)
-    math(EXPR data_size "${stored_size} - 10")
+    math(EXPR data_size "${stored_size} - 14")
     run(0 "zlib stream of [0-9]+ bytes, inflating to ${data_size}" "^$" inspect -a "${A}" "${WORK}/z.bzon" --depth 0)
 endif()
 
 # Corruption: a CRC mismatch; and, without a checksum, a bad length found by validation.
 file(COPY_FILE "${WORK}/e.bzon" "${WORK}/bad.bzon")
-edit("${WORK}/bad.bzon" set 40 0x41)
+edit("${WORK}/bad.bzon" set 44 0x41)
 run(1 "^$" "CRC-32 does not match" validate -a "${A}" "${WORK}/bad.bzon")
 run(1 "does NOT match" "" inspect -a "${A}" "${WORK}/bad.bzon")
 run(0 "^$" "^$" encode -a "${A}" "${J}" -o "${WORK}/nocrc.bzon" --no-checksum)
-edit("${WORK}/nocrc.bzon" set 36 0xff)
+edit("${WORK}/nocrc.bzon" set 40 0xff)
 run(1 "^$" "malformed container: .* \\(at /0/employee, byte [0-9]+\\)" validate -a "${A}" "${WORK}/nocrc.bzon")
 run(1 "^$" "malformed container" decode -a "${A}" "${WORK}/nocrc.bzon")
 run(1 "\ninvalid: malformed container" "" inspect -a "${A}" "${WORK}/nocrc.bzon")
 edit("${WORK}/nocrc.bzon" truncate 3)
 run(1 "^$" "shorter than its header" validate -a "${A}" "${WORK}/nocrc.bzon")
 run(1 "^$" "almanac" validate -a "${SRC}/samples/bios.almanac.json" "${WORK}/e.bzon")
+
+# A changed almanac with the same $id is caught by the fingerprint.
+file(READ "${A}" text)
+string(REPLACE "\"u16\"" "\"s16\"" text "${text}")
+file(WRITE "${WORK}/edited.almanac.json" "${text}")
+run(1 "^$" "almanac 0x2abb has changed since the container was written"
+    validate -a "${WORK}/edited.almanac.json" "${WORK}/e.bzon")
+run(1 "does NOT match the given almanac" "has changed" inspect -a "${WORK}/edited.almanac.json" "${WORK}/e.bzon")
+# A file in the draft format.
+file(COPY_FILE "${WORK}/e.bzon" "${WORK}/v0.bzon")
+edit("${WORK}/v0.bzon" set 2 0)
+run(1 "^$" "unknown format version 0" validate -a "${A}" "${WORK}/v0.bzon")
+run(1 "version 0, but this tool reads version 1" "^$" inspect -a "${A}" "${WORK}/v0.bzon")
+
+# The limit on inflated data, when writing and when reading.
+if(ZLIB)
+    run(1 "^$" "exceeds max_uncompressed_size" encode -a "${A}" "${J}" -o "${WORK}/big.bzon" -z --max-size 1K)
+    run(0 "^$" "^$" encode -a "${A}" "${J}" -o "${WORK}/big.bzon" -z --max-size 1M)
+    run(1 "^$" "exceeds max_uncompressed_size" validate -a "${A}" "${WORK}/big.bzon" --max-size 1K)
+    run(1 "" "exceeds max_uncompressed_size" inspect -a "${A}" "${WORK}/big.bzon" --max-size 1K)
+    run(0 "valid" "^$" validate -a "${A}" "${WORK}/big.bzon" --max-size 1M)
+endif()
+foreach(bad 0 x 1X 1KB -1 99999999999G)
+    run(2 "" "--max-size needs a size" validate -a "${A}" "${WORK}/e.bzon" --max-size ${bad})
+endforeach()
 
 # Encoding errors point into the JSON.
 run(1 "^$" "bad_doc\\.json:3:54: error: expected string, got integer \\(at /0/employee/department/name\\)"

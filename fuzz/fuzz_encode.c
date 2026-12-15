@@ -13,7 +13,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const char *json = (const char *)data + 1;
     size--;
 
-    bzon_encode_opts eo = { 0, (sel & 0x80) ? 1 : -1, 0 };
+    bzon_encode_opts eo = { 0, (sel & 0x80) ? 1 : -1, 0, 0 };
     if (sel & 0x08) eo.flags |= BZON_ENC_COMPRESS;
     if (sel & 0x10) eo.flags |= BZON_ENC_NO_CHECKSUM;
     if (sel & 0x20) eo.flags |= BZON_ENC_NO_VALUE_COMPRESSION;

@@ -802,10 +802,60 @@ static void test_byte_order(void) {
     }
 }
 
+/* SPEC §4.8: the vectors, what changes the fingerprint and what does not. The vectors
+ * were also computed by an implementation written from the specification alone. */
+static uint32_t fp_of(const char *json) {
+    bzon_almanac *a = from_json(json, strlen(json));
+    uint32_t fp = a ? bzon_almanac_fingerprint(a) : 0;
+    bzon_almanac_free(a);
+    return fp;
+}
+
+static void test_fingerprint(void) {
+    CHECK_EQ(fp_of(ex1_json), 0xadbf41fcu);
+    CHECK_EQ(fp_of(ex2_json), 0xbb4362deu);
+    CHECK_EQ(fp_of(ex3_json), 0x9feb1d32u);
+#define FP(id, extra, props) "{\"$id\": " id ", " extra "\"$defs\": {\"d\": {\"type\": \"u8\"}, \"e\": {\"type\": \"s8\"}}," \
+                             " \"type\": \"object\", \"properties\": {" props "}}"
+#define BASE "\"a\": {\"type\": \"string\"}, \"b\": {\"enum\": [\"x\", \"y\"]}, \"c\": {\"$ref\": \"#/$defs/d\"}"
+#define REST ", \"b\": {\"enum\": [\"x\", \"y\"]}, \"c\": {\"$ref\": \"#/$defs/d\"}"
+    const uint32_t base = fp_of(FP("1", "", BASE));
+    const char *const same[] = {
+        FP("\"other\"", "\"description\": \"text\", ", BASE),
+        FP("1", "", "\"a\": {\"type\": \"string\", \"required\": true, \"max_length\": 9, \"description\": \"t\"}" REST),
+    };
+    const char *const differ[] = {
+        FP("1", "", "\"z\": {\"type\": \"string\"}" REST),
+        FP("1", "", "\"a\": {\"type\": \"blob\"}" REST),
+        FP("1", "", "\"a\": {\"type\": \"string\", \"nullable\": true}" REST),
+        FP("1", "", "\"a\": {\"type\": \"string\", \"compress\": true}" REST),
+        FP("1", "", "\"a\": {\"type\": \"string\", \"length\": 0}" REST),
+        FP("1", "", "\"a\": {\"type\": \"string\", \"length\": 1}" REST),
+        FP("1", "", "\"a\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}" REST),
+        FP("1", "", "\"a\": {\"type\": \"array\", \"prefixItems\": [{\"type\": \"string\"}]}" REST),
+        FP("1", "", "\"a\": {\"type\": \"string\"}, \"b\": {\"enum\": [\"y\", \"x\"]}, \"c\": {\"$ref\": \"#/$defs/d\"}"),
+        FP("1", "", "\"a\": {\"type\": \"string\"}, \"b\": {\"enum\": [\"x\", \"y\"]}, \"c\": {\"$ref\": \"#/$defs/e\"}"),
+        FP("1", "", "\"a\": {\"type\": \"string\"}, \"b\": {\"enum\": [\"x\", \"y\"]}"),
+    };
+#undef FP
+#undef BASE
+#undef REST
+    CHECK(base != 0);
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) CHECK_EQ(fp_of(same[i]), base);
+    const size_t n = sizeof differ / sizeof *differ;
+    uint32_t seen[16];
+    for (size_t i = 0; i < n; i++) {
+        seen[i] = fp_of(differ[i]);
+        CHECK(seen[i] != 0 && seen[i] != base);
+        for (size_t k = 0; k < i; k++) CHECK(seen[k] != seen[i]);
+    }
+}
+
 int main(void) {
     RUN(test_spec_examples);
     RUN(test_json_matches_c_description);
     RUN(test_features);
+    RUN(test_fingerprint);
     RUN(test_round_trips);
     RUN(test_samples);
     RUN(test_canonical_output);

@@ -33,6 +33,9 @@ function(bzon_add_almanac target)
     get_filename_component(outdir "${output}" DIRECTORY)
     get_filename_component(ext "${output}" LAST_EXT)
 
+    # Ninja creates the directories of a command's outputs, but Make does not.
+    file(MAKE_DIRECTORY "${outdir}")
+
     set(outputs "${output}")
     set(args "${almanac}" -o "${output}" --format header)
     if(ARG_PREFIX)

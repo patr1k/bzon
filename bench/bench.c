@@ -742,7 +742,7 @@ static void b_key_ids(void *p, size_t iters) { b_chain(p, iters, true); }
 
 static void encode_to(ctx *x, uint32_t flags, bzon_buffer *out) {
     bzon_error err;
-    bzon_encode_opts o = { flags, -1, 0 };
+    bzon_encode_opts o = { flags, -1, 0, 0 };
     check(bzon_encode(x->a, x->tree, &o, out, &err), "encode", &err);
 }
 
@@ -754,7 +754,7 @@ static void verify(ctx *x, const bzon_buffer *b, uint32_t flags) {
     bzon_value *v;
     bzon_buffer again = { 0 };
     bzon_decode_opts dec = { 0 };
-    bzon_encode_opts enc = { flags, -1, 0 };
+    bzon_encode_opts enc = { flags, -1, 0, 0 };
     dec.validate_utf8 = true;
     check(bzon_decode(x->a, b->data, b->size, &dec, NULL, &d, &v, &err), "verify: decode", &err);
     check(bzon_encode(x->a, v, &enc, &again, &err), "verify: encode", &err);
@@ -873,7 +873,7 @@ static void run(const dataset *ds, double scale) {
     table_head("write the whole document", "time", "JSON MB/s", "vs JSON");
     double write = measure(b_json_write, &x);
     row("tree -> JSON text", write, js, write);
-    x.enc = (bzon_encode_opts){ 0, -1, 0 };
+    x.enc = (bzon_encode_opts){ 0, -1, 0, 0 };
     row("tree -> bzon (encode)", measure(b_encode, &x), js, write);
     if (zlib) {
         x.enc.flags = BZON_ENC_COMPRESS;

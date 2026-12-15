@@ -124,6 +124,7 @@ void bzal_block_fields(const uint8_t *block, bzal_field_fn fn, void *ctx) {
     FIELD(&w, 0, bzal_block, keys);
     FIELD(&w, 0, bzal_block, node_count);
     FIELD(&w, 0, bzal_block, nodes);
+    FIELD(&w, 0, bzal_block, fingerprint);
     BYTES(&w, 0, bzal_block, id_width);
     BYTES(&w, 0, bzal_block, reserved);
     walk_str(&w, h.description);

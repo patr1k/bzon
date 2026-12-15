@@ -40,6 +40,7 @@ static void employees(void) {
     EXPECT(alm_employees_load(&a) == BZON_OK);
     if (!a) return;
     EXPECT(bzon_almanac_id(a) == ALM_EMPLOYEES_ID);
+    EXPECT(bzon_almanac_fingerprint(a) == ALM_EMPLOYEES_FINGERPRINT);
     EXPECT(ALM_EMPLOYEES_ID == bzon_almanac_id_from_string("samples/employees", 17));
     EXPECT(bzon_almanac_key_count(a) == ALM_EMPLOYEES_KEY_EMPLOYEE_PROJECTS_TASKS_DETAILS_COMPLETIONDATE);
     EXPECT(((uintptr_t)alm_employees_bzal % 8) == 0);

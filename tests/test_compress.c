@@ -84,7 +84,8 @@ static void test_handmade_value(void) {
     uint8_t stream[64], c[128];
     size_t zn = stored_zlib((const uint8_t *)"hello", 5, stream);
     size_t k = 0;
-    const uint8_t head[] = { 0x2C, 0xB0, 0, 9, 0, 0x00, 0x00 };
+    uint8_t head[] = { 0x2C, 0xB0, 1, 9, 0, 0x00, 0, 0, 0, 0, 0x00 };
+    bzon_put_le(head + 6, bzon_almanac_fingerprint(a), 4);
     memcpy(c, head, sizeof head);
     k = sizeof head;
     size_t len_at = k;
@@ -185,7 +186,7 @@ static void test_value_compression(void) {
     bzon_buffer z = { 0 }, raw = { 0 };
     bzon_error e;
     CHECK_EQ(bzon_encode(a, o, NULL, &z, &e), BZON_OK);
-    bzon_encode_opts nv = { BZON_ENC_NO_VALUE_COMPRESSION, -1, 0 };
+    bzon_encode_opts nv = { BZON_ENC_NO_VALUE_COMPRESSION, -1, 0, 0 };
     CHECK_EQ(bzon_encode(a, o, &nv, &raw, &e), BZON_OK);
     printf("     values: %zu bytes stored, %zu bytes with per-value compression\n", raw.size, z.size);
 
@@ -294,14 +295,14 @@ static void container_round_trip(const char *name) {
 
     bzon_buffer plain = { 0 }, z = { 0 }, j1 = { 0 }, j2 = { 0 };
     bzon_error e;
-    bzon_encode_opts zo = { BZON_ENC_COMPRESS, 9, 0 };
+    bzon_encode_opts zo = { BZON_ENC_COMPRESS, 9, 0, 0 };
     CHECK_EQ(bzon_encode_json(a, jtext, jlen, NULL, &plain, &e), BZON_OK);
     CHECK_EQ(bzon_encode_json(a, jtext, jlen, &zo, &z, &e), BZON_OK);
     printf("     %s: JSON %zu, BZON %zu, compressed BZON %zu bytes\n", name, jlen, plain.size, z.size);
     CHECK(z.size < plain.size);
     CHECK_EQ(z.data[5] & 0x11, 0x01);                 /* Z=1, C=0 */
     unsigned w = 2u + ((z.data[5] >> 1) & 3u);
-    CHECK_EQ(bzon_get_le(z.data + 6, w), plain.size - 10);   /* uncompressed data section */
+    CHECK_EQ(bzon_get_le(z.data + 10, w), plain.size - 14);   /* uncompressed data section */
 
     CHECK_EQ(bzon_decode_json(a, plain.data, plain.size, NULL, 0, &j1, &e), BZON_OK);
     CHECK_EQ(bzon_decode_json(a, z.data, z.size, NULL, 0, &j2, &e), BZON_OK);
@@ -315,7 +316,7 @@ static void container_round_trip(const char *name) {
     bzon_reader_close(r);
 
     /* Size limit, corrupt stream, trailing bytes, wrong declared size. */
-    bzon_decode_opts small = { plain.size - 11, 0, false, false, false };
+    bzon_decode_opts small = { plain.size - 15, 0, false, false, false };
     CHECK_EQ(bzon_reader_open(a, z.data, z.size, &small, NULL, &r, &e), BZON_E_LIMIT);
     uint8_t *b = (uint8_t *)malloc(z.size + 1);
     CHECK(b);
@@ -328,7 +329,7 @@ static void container_round_trip(const char *name) {
     CHECK_EQ(bzon_reader_open(a, b, z.size + 1, NULL, NULL, &r, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "bytes follow the zlib stream");
     CHECK_EQ(bzon_reader_open(a, b, z.size - 1, NULL, NULL, &r, &e), BZON_E_ZLIB);
-    bzon_put_le(b + 6, plain.size - 11, w);
+    bzon_put_le(b + 10, plain.size - 15, w);
     CHECK_EQ(bzon_reader_open(a, b, z.size, NULL, NULL, &r, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "inflated size does not match the declared size");
     free(b);
@@ -366,10 +367,11 @@ static void test_container(void) {
     bzon_almanac *a = alm(value_almanac);
     CHECK(a);
     bzon_buffer z = { 0 };
-    bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0 };
+    bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0, 0 };
     bzon_error e;
     CHECK_EQ(bzon_encode_json(a, "{}", 2, &zo, &z, &e), BZON_E_UNSUPPORTED);
-    const uint8_t c[] = { 0x2C, 0xB0, 0, 9, 0, 0x01, 3, 0, 0x78, 0x01 };
+    uint8_t c[] = { 0x2C, 0xB0, 1, 9, 0, 0x01, 0, 0, 0, 0, 3, 0, 0x78, 0x01 };
+    bzon_put_le(c + 6, bzon_almanac_fingerprint(a), 4);
     bzon_reader *r;
     CHECK_EQ(bzon_reader_open(a, c, sizeof c, NULL, NULL, &r, &e), BZON_E_UNSUPPORTED);
     bzon_almanac_free(a);
@@ -392,7 +394,7 @@ static void test_corruption(void) {
     CHECK_EQ(bzon_array_push(list, bzon_new_blob(d, big, 100)), BZON_OK);
     bzon_buffer bin = { 0 }, zc = { 0 };
     CHECK_EQ(bzon_encode(a, o, NULL, &bin, NULL), BZON_OK);
-    bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0 };
+    bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0, 0 };
     CHECK_EQ(bzon_encode(a, o, &zo, &zc, NULL), BZON_OK);
 
     long ok = 0, bad = 0;
@@ -407,7 +409,7 @@ static void test_corruption(void) {
                 memcpy(b, src->data, src->size);
                 b[off] ^= masks[m];
                 if (s == 0 && off < src->size - 4)   /* keep the CRC valid: reach the values */
-                    bzon_put_le(b + src->size - 4, bzon_crc32(0, b + 6, src->size - 10), 4);
+                    bzon_put_le(b + src->size - 4, bzon_crc32(0, b + 10, src->size - 14), 4);
                 bzon_doc *dd;
                 bzon_value *v;
                 bzon_error e;
@@ -452,6 +454,56 @@ static void test_corruption(void) {
     bzon_almanac_free(a);
 }
 
+/* The encoder never writes a container that the decoder refuses at the same limit, and
+ * accepts everything up to exactly that limit. */
+static void test_size_limit(void) {
+    bzon_almanac *a = alm(value_almanac);
+    CHECK(a);
+    static uint8_t big[3000];
+    bzon_doc *d = bzon_doc_new(NULL);
+    bzon_value *o = bzon_new_object(d), *list = bzon_new_array(d);
+    CHECK_EQ(bzon_object_set(o, "list", list), BZON_OK);
+    for (int i = 0; i < 3; i++) CHECK_EQ(bzon_array_push(list, bzon_new_blob(d, big, sizeof big)), BZON_OK);
+
+    const uint32_t flags[] = { 0, BZON_ENC_COMPRESS };
+    for (int k = 0; k < 2; k++) {
+        /* Values: their total. Container: the data section, as the encoder stores it. */
+        uint64_t total = 3 * sizeof big;
+        bzon_buffer out = { 0 };
+        bzon_error e;
+        if (k == 1) {
+            bzon_encode_opts raw = { BZON_ENC_NO_VALUE_COMPRESSION | BZON_ENC_NO_CHECKSUM, -1, 0, 0 };
+            CHECK_EQ(bzon_encode(a, o, &raw, &out, &e), BZON_OK);
+            total = out.size - BZON_HEADER_SIZE;
+            out.size = 0;
+        }
+        bzon_encode_opts eo = { flags[k], -1, 0, total - 1 };
+        CHECK_EQ(bzon_encode(a, o, &eo, &out, &e), BZON_E_LIMIT);
+        CHECK_EQ(out.size, 0);
+        CHECK(strstr(e.message, "max_uncompressed_size"));
+        CHECK_STR(e.path, k ? "" : "/list/2");
+        eo.max_uncompressed_size = total;
+        CHECK_EQ(bzon_encode(a, o, &eo, &out, &e), BZON_OK);
+
+        bzon_doc *dd;
+        bzon_value *v;
+        bzon_decode_opts dopt = { total, 0, false, false, false };
+        CHECK_EQ(bzon_decode(a, out.data, out.size, &dopt, NULL, &dd, &v, &e), BZON_OK);
+        bzon_doc_free(dd);
+        dopt.max_uncompressed_size = total - 1;
+        CHECK_EQ(bzon_decode(a, out.data, out.size, &dopt, NULL, &dd, &v, &e), BZON_E_LIMIT);
+        bzon_buffer_free(&out);
+    }
+
+    /* Stored values are not inflated, so they do not count. */
+    bzon_encode_opts st = { BZON_ENC_NO_VALUE_COMPRESSION, -1, 0, 1 };
+    bzon_buffer out = { 0 };
+    CHECK_EQ(bzon_encode(a, o, &st, &out, NULL), BZON_OK);
+    bzon_buffer_free(&out);
+    bzon_doc_free(d);
+    bzon_almanac_free(a);
+}
+
 static void test_oom(void) {
     size_t alen, jlen;
     char *atext = read_file("samples/bios.almanac.json", &alen);
@@ -476,7 +528,7 @@ static void test_oom(void) {
             bzon_buffer out = { 0 };
             out.alloc = &al;
             bzon_status st;
-            bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0 };
+            bzon_encode_opts zo = { BZON_ENC_COMPRESS, -1, 0, 0 };
             static bzon_buffer zsample, vsample;
             if (which == 0) {
                 st = bzon_encode_json(a, jtext, jlen, &zo, &out, NULL);
@@ -520,6 +572,7 @@ int main(void) {
     RUN(test_container);
 #ifdef BZON_HAVE_ZLIB
     RUN(test_corruption);
+    RUN(test_size_limit);
     RUN(test_oom);
 #endif
     return TEST_EXIT();

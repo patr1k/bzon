@@ -9,6 +9,7 @@
  *   3. cycles   Reject types that can never end: a cycle of required, non-nullable
  *               edges (SPEC §4.3/§4.4).
  *   4. sizes    Compute fixed sizes S and array packing (SPEC §4.3, §6.5).
+ *   5. fingerprint  Hash everything that decides how bytes are interpreted (SPEC §4.8).
  */
 #include "almanac.h"
 
@@ -720,6 +721,80 @@ static void compute_sizes(ctx *c) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Phase 5: fingerprint                                                      */
+/* ------------------------------------------------------------------------ */
+
+/* The CRC-32 of a canonical byte string (SPEC §4.8), fed piece by piece. The type codes
+ * and flag bits are part of the container format: they are the values of bzon_type and
+ * of the first three BZAL_F_* flags, so neither may be renumbered. */
+_Static_assert(BZON_BOOL == 0 && BZON_U8 == 1 && BZON_S8 == 2 && BZON_U16 == 3 && BZON_S16 == 4 &&
+               BZON_U32 == 5 && BZON_S32 == 6 && BZON_U64 == 7 && BZON_S64 == 8 && BZON_F16 == 9 &&
+               BZON_F32 == 10 && BZON_F64 == 11 && BZON_ENUM == 12 && BZON_STRING == 13 &&
+               BZON_BLOB == 14 && BZON_ARRAY == 15 && BZON_OBJECT == 16 && BZON_REF == 17,
+               "SPEC 4.8 type codes");
+_Static_assert(BZAL_F_NULLABLE == 1 && BZAL_F_HAS_LENGTH == 2 && BZAL_F_COMPRESS == 4,
+               "SPEC 4.8 flag bits");
+
+static uint32_t fp_int(uint32_t crc, uint64_t v, unsigned n) {
+    uint8_t b[8];
+    bzon_put_le(b, v, n);
+    return bzon_crc32(crc, b, n);
+}
+
+static uint32_t fp_str(ctx *c, uint32_t crc, uint32_t off) {
+    uint32_t n = str_len(c, off);
+    return bzon_crc32(fp_int(crc, n, 4), c->buf + off, n);
+}
+
+static uint32_t fp_node(ctx *c, uint32_t crc, uint32_t off) {
+    const bzal_node *n = AT(c, bzal_node, off);   /* the block no longer moves */
+    uint8_t flags = n->flags & (BZAL_F_NULLABLE | BZAL_F_HAS_LENGTH | BZAL_F_COMPRESS);
+    crc = fp_int(crc, n->type, 1);
+    crc = fp_int(crc, flags, 1);
+    if (flags & BZAL_F_HAS_LENGTH) crc = fp_int(crc, n->length, 8);
+    switch (n->type) {
+    case BZON_OBJECT: {
+        const bzal_prop *p = AT(c, bzal_prop, n->list);
+        crc = fp_int(crc, n->count, 4);
+        for (uint32_t i = 0; i < n->count; i++) crc = fp_node(c, fp_str(c, crc, p[i].name), p[i].node);
+        break;
+    }
+    case BZON_ARRAY: {
+        const uint32_t *items = AT(c, uint32_t, n->list);
+        crc = fp_int(crc, n->count, 4);
+        for (uint32_t i = 0; i < n->count; i++) crc = fp_node(c, crc, items[i]);
+        crc = fp_int(crc, n->items ? 1 : 0, 1);
+        if (n->items) crc = fp_node(c, crc, n->items);
+        break;
+    }
+    case BZON_ENUM: {
+        const uint32_t *vals = AT(c, uint32_t, n->list);
+        crc = fp_int(crc, n->count, 4);
+        for (uint32_t i = 0; i < n->count; i++) crc = fp_str(c, crc, vals[i]);
+        break;
+    }
+    case BZON_REF: {
+        /* By position, so renaming a definition changes nothing. */
+        const char *name = (const char *)(c->buf + n->ref_name);
+        uint32_t i = 0;
+        while (strcmp(c->desc->defs[i].name, name) != 0) i++;   /* checked during build */
+        crc = fp_int(crc, i, 4);
+        break;
+    }
+    default:
+        break;
+    }
+    return crc;
+}
+
+static uint32_t fingerprint(ctx *c, uint32_t root) {
+    uint32_t crc = fp_node(c, 0, root);
+    crc = fp_int(crc, c->def_nodes.n, 4);
+    for (size_t i = 0; i < c->def_nodes.n; i++) crc = fp_node(c, crc, c->def_nodes.v[i]);
+    return crc;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Public entry points                                                       */
 /* ------------------------------------------------------------------------ */
 
@@ -851,6 +926,7 @@ bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_alloc
         h->keys = keys;
         h->node_count = node_count;
         h->nodes = nodes;
+        h->fingerprint = fingerprint(&c, root);
         h->id_width = key_count <= 255 ? 1 : 2;
 
         /* Trim the block to its exact size; keep the larger buffer if that fails. */
@@ -888,6 +964,10 @@ void bzon_almanac_free(bzon_almanac *a) {
 
 uint16_t bzon_almanac_id(const bzon_almanac *a) {
     return bzal_header(a)->almanac_id;
+}
+
+uint32_t bzon_almanac_fingerprint(const bzon_almanac *a) {
+    return bzal_header(a)->fingerprint;
 }
 
 unsigned bzon_almanac_id_width(const bzon_almanac *a) {

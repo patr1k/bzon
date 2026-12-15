@@ -20,11 +20,11 @@ extern "C" {
 #define BZON_VERSION_PATCH 0
 
 /* BZON container format version written in container headers (SPEC §5.1). */
-#define BZON_FORMAT_VERSION 0
+#define BZON_FORMAT_VERSION 1
 
 /* Layout version of the compiled almanac block (.bzal files, generated headers).
  * Bumped whenever the in-memory layout changes. */
-#define BZON_ALMANAC_LAYOUT_VERSION 1
+#define BZON_ALMANAC_LAYOUT_VERSION 2
 
 /* Alignment specifier usable from C11 and C++11. */
 #if defined(__cplusplus)
@@ -46,7 +46,8 @@ typedef enum bzon_status {
     BZON_E_NOMEM,            /* allocation failed */
     BZON_E_ARG,              /* invalid argument (NULL where not allowed, etc.) */
     BZON_E_ALMANAC,          /* almanac is invalid */
-    BZON_E_ALMANAC_MISMATCH, /* container's almanac ID or identifier width doesn't match */
+    BZON_E_ALMANAC_MISMATCH, /* container's almanac ID, fingerprint or identifier width
+                                doesn't match */
     BZON_E_FORMAT,           /* container is malformed or corrupt */
     BZON_E_VERSION,          /* unknown format version or reserved flag set */
     BZON_E_UNSUPPORTED,      /* feature not available in this build or layout */
@@ -76,7 +77,8 @@ const char *bzon_status_str(bzon_status s);
 
 /* Custom allocator. Pass NULL wherever an allocator is accepted to use
  * malloc/realloc/free. If an allocator is given, all three functions must be set, and
- * returned memory must be aligned for any fundamental type (at least 8 bytes). */
+ * returned memory must be aligned for any fundamental type (at least 8 bytes).
+ * The library never passes a NULL ptr to realloc or free. */
 typedef struct bzon_allocator {
     void *(*alloc)  (void *ctx, size_t size);
     void *(*realloc)(void *ctx, void *ptr, size_t old_size, size_t new_size);
@@ -222,6 +224,11 @@ void bzon_almanac_free(bzon_almanac *a);
 /* The 16-bit almanac ID written into container headers. */
 uint16_t bzon_almanac_id(const bzon_almanac *a);
 
+/* The 32-bit schema fingerprint written into container headers (SPEC §4.8). It changes
+ * whenever names, types, order, lengths, nullability, compression or enum values do, so
+ * a container written before such an edit is rejected even if $id stayed the same. */
+uint32_t bzon_almanac_fingerprint(const bzon_almanac *a);
+
 /* Identifier width I in bytes (1 or 2), fixed by the highest key identifier. */
 unsigned bzon_almanac_id_width(const bzon_almanac *a);
 
@@ -289,6 +296,8 @@ const void *bzon_value_blob  (const bzon_value *v, size_t *len);
 /* Encoding (SPEC §5, §6)                                                    */
 /* ------------------------------------------------------------------------ */
 
+/* Default limit on inflated data (1 GiB), shared with the decoder. */
+#define BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE (UINT64_C(1) << 30)
 /* Default limit on nesting of arrays and objects, shared with the decoder. */
 #define BZON_DEFAULT_MAX_DEPTH 256u
 /* Largest accepted max_depth: deeper recursion could overflow a thread's stack. */
@@ -305,6 +314,10 @@ typedef struct bzon_encode_opts {
     uint32_t flags;      /* BZON_ENC_* */
     int      level;      /* zlib level 0-9, or -1 for the default */
     uint32_t max_depth;  /* 0 = BZON_DEFAULT_MAX_DEPTH; at most BZON_MAX_DEPTH_LIMIT */
+    uint64_t max_uncompressed_size;  /* 0 = BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE: fail with
+                                        BZON_E_LIMIT rather than write a container that
+                                        inflates to more. Readers need the same limit in
+                                        bzon_decode_opts to read a larger one. */
 } bzon_encode_opts;      /* NULL = defaults: uncompressed, with checksum */
 
 /* Encode the tree `root` as a container for almanac `a` and append it to `out`.
@@ -312,7 +325,7 @@ typedef struct bzon_encode_opts {
  * size, and err->path is a JSON pointer to the failing value in the tree.
  * Errors: BZON_E_TYPE (value doesn't match the schema: wrong kind, unknown or missing
  * key, unknown enum value, wrong length, invalid UTF-8 or base64), BZON_E_RANGE (number
- * doesn't fit), BZON_E_LIMIT (too deep or too large), BZON_E_UNSUPPORTED
+ * doesn't fit), BZON_E_LIMIT (too deep, too large, or over max_uncompressed_size), BZON_E_UNSUPPORTED
  * (BZON_ENC_COMPRESS in a build without zlib), BZON_E_ZLIB, BZON_E_NOMEM, BZON_E_ARG.
  *
  * Values of `compress` fields are deflated one by one and stored compressed only when
@@ -345,7 +358,8 @@ bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len
 /* ------------------------------------------------------------------------ */
 
 typedef struct bzon_decode_opts {
-    uint64_t max_uncompressed_size;  /* 0 = 1 GiB: limits a compressed container's data
+    uint64_t max_uncompressed_size;  /* 0 = BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE (1 GiB):
+                                        limits a compressed container's data
                                         section, each compressed value, and the total
                                         inflated by one decode; protects against zip bombs */
     uint32_t max_depth;              /* 0 = BZON_DEFAULT_MAX_DEPTH; at most BZON_MAX_DEPTH_LIMIT */

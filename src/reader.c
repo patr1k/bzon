@@ -8,8 +8,6 @@
 
 #include <stdio.h>
 
-#define HEADER_SIZE 6u
-
 static bzon_status bad(const char **why, const char *what) {
     *why = what;
     return BZON_E_FORMAT;
@@ -236,10 +234,10 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     if (!o.max_depth) o.max_depth = BZON_DEFAULT_MAX_DEPTH;
     if (o.validate_utf8) o.validate = true;
     if (o.validate) o.verify_checksum = true;
-    if (!o.max_uncompressed_size) o.max_uncompressed_size = UINT64_C(1) << 30;
+    if (!o.max_uncompressed_size) o.max_uncompressed_size = BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE;
 
     const uint8_t *b = (const uint8_t *)data;
-    if (size < HEADER_SIZE) return open_fail(err, BZON_E_FORMAT, 0, "container is shorter than its header");
+    if (size < BZON_HEADER_SIZE) return open_fail(err, BZON_E_FORMAT, 0, "container is shorter than its header");
     if (b[0] != 0x2C || b[1] != 0xB0) return open_fail(err, BZON_E_FORMAT, 0, "not a BZON container (bad magic)");
     if (b[2] != BZON_FORMAT_VERSION) {
         bzon_set_error(err, BZON_E_VERSION, NULL, "unknown format version %u", b[2]);
@@ -258,31 +256,39 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
         if (err) err->offset = 3;
         return BZON_E_ALMANAC_MISMATCH;
     }
+    uint32_t fp = (uint32_t)bzon_get_le(b + BZON_HEADER_FINGERPRINT, 4);
+    if (fp != bzon_almanac_fingerprint(a)) {
+        bzon_set_error(err, BZON_E_ALMANAC_MISMATCH, NULL,
+                       "almanac 0x%04x has changed since the container was written "
+                       "(fingerprint 0x%08x, not 0x%08x)", id, fp, bzon_almanac_fingerprint(a));
+        if (err) err->offset = BZON_HEADER_FINGERPRINT;
+        return BZON_E_ALMANAC_MISMATCH;
+    }
     if (iw != bzon_almanac_id_width(a))
         return open_fail(err, BZON_E_ALMANAC_MISMATCH, 5, "identifier width does not match the almanac");
     if (z && !bz_have_zlib())
         return open_fail(err, BZON_E_UNSUPPORTED, 5, "compressed container, but this build has no zlib");
 
-    size_t dsize = size - HEADER_SIZE;
+    size_t dsize = size - BZON_HEADER_SIZE;
     uint8_t *owned = NULL;
     size_t owned_size = 0;
     if (z) {
         /* Inflate the data section behind a copy of the header, so that offsets in
          * error messages read as if the container had been stored. */
-        if (dsize < w) return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "uncompressed size is truncated");
-        uint64_t usize = bzon_get_le(b + HEADER_SIZE, w);
-        if (usize > o.max_uncompressed_size || usize > SIZE_MAX - HEADER_SIZE)
-            return open_fail(err, BZON_E_LIMIT, HEADER_SIZE, "uncompressed size exceeds max_uncompressed_size");
-        owned_size = HEADER_SIZE + (size_t)usize;
+        if (dsize < w) return open_fail(err, BZON_E_FORMAT, BZON_HEADER_SIZE, "uncompressed size is truncated");
+        uint64_t usize = bzon_get_le(b + BZON_HEADER_SIZE, w);
+        if (usize > o.max_uncompressed_size || usize > SIZE_MAX - BZON_HEADER_SIZE)
+            return open_fail(err, BZON_E_LIMIT, BZON_HEADER_SIZE, "uncompressed size exceeds max_uncompressed_size");
+        owned_size = BZON_HEADER_SIZE + (size_t)usize;
         owned = (uint8_t *)al->alloc(al->ctx, owned_size);
         if (!owned) return open_fail(err, BZON_E_NOMEM, 0, "out of memory");
-        memcpy(owned, b, HEADER_SIZE);
+        memcpy(owned, b, BZON_HEADER_SIZE);
         const char *zwhy = "";
-        bzon_status zs = bz_inflate(b + HEADER_SIZE + w, dsize - w, owned + HEADER_SIZE, (size_t)usize,
+        bzon_status zs = bz_inflate(b + BZON_HEADER_SIZE + w, dsize - w, owned + BZON_HEADER_SIZE, (size_t)usize,
                                     al, &zwhy);
         if (zs != BZON_OK) {
             al->free(al->ctx, owned, owned_size);
-            return open_fail(err, zs, HEADER_SIZE + w,
+            return open_fail(err, zs, BZON_HEADER_SIZE + w,
                              zs == BZON_E_ZLIB ? "zlib stream is corrupt" :
                              zs == BZON_E_FORMAT ? zwhy : "out of memory");
         }
@@ -290,11 +296,11 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
         dsize = (size_t)usize;
     }
     if (crc) {
-        if (dsize < 4) return open_fail(err, BZON_E_FORMAT, HEADER_SIZE, "checksum trailer is missing");
+        if (dsize < 4) return open_fail(err, BZON_E_FORMAT, BZON_HEADER_SIZE, "checksum trailer is missing");
         dsize -= 4;
         if (o.verify_checksum &&
-            bzon_crc32(0, b + HEADER_SIZE, dsize) != (uint32_t)bzon_get_le(b + HEADER_SIZE + dsize, 4))
-            return open_fail(err, BZON_E_CHECKSUM, HEADER_SIZE + dsize, "CRC-32 does not match");
+            bzon_crc32(0, b + BZON_HEADER_SIZE, dsize) != (uint32_t)bzon_get_le(b + BZON_HEADER_SIZE + dsize, 4))
+            return open_fail(err, BZON_E_CHECKSUM, BZON_HEADER_SIZE + dsize, "CRC-32 does not match");
     }
 
     bzon_reader tmp;
@@ -302,7 +308,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     tmp.a = a;
     tmp.alloc = *al;
     tmp.base = b;
-    tmp.data = b + HEADER_SIZE;
+    tmp.data = b + BZON_HEADER_SIZE;
     tmp.data_size = dsize;
     tmp.w = w;
     tmp.iw = iw;
@@ -312,14 +318,14 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     tmp.max_usize = o.max_uncompressed_size;
     tmp.validate_utf8 = o.validate_utf8;
 
-    if (dsize < iw) return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, HEADER_SIZE, "data section is truncated");
+    if (dsize < iw) return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, BZON_HEADER_SIZE, "data section is truncated");
     if (bzon_get_le(tmp.data, iw) != 0)
-        return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, HEADER_SIZE, "root identifier is not 0");
+        return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, BZON_HEADER_SIZE, "root identifier is not 0");
     const char *why = "malformed root value";
     const uint8_t *next;
     bzon_status st = rd_value(&tmp, bzal_node_at(a, bzal_header(a)->root), tmp.data + iw,
                               tmp.data + dsize, true, &tmp.root, &next, &why);
-    if (st != BZON_OK) return open_fail2(owned, owned_size, al, err, st, HEADER_SIZE + iw, why);
+    if (st != BZON_OK) return open_fail2(owned, owned_size, al, err, st, BZON_HEADER_SIZE + iw, why);
     if (next != tmp.data + dsize)
         return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, (uint64_t)(next - b), "trailing bytes after the root value");
 

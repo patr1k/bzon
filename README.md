@@ -9,7 +9,7 @@ Files are also smaller than JSON, and whole-file zlib compression is optional. U
 
 Encoding and decoding require an **almanac**: a JSON-Schema-like description of the data. Key names, types and enum strings live in the almanac rather than in every file, which is where much of the size reduction comes from.
 
-> **Status:** design phase. The format (version `0x00`) and the API are drafts and may still change.
+> **Status:** the format is stable at version `0x01`. The C API may still change before 1.0.
 
 ## Example
 
@@ -29,9 +29,9 @@ Almanac:
 }
 ```
 
-The data `{"streetAddress":"1 Main St","city":"Denver","state":"CO","zip":"80202"}` takes 72 bytes as minified JSON and **42 bytes** as BZON, including a 4-byte checksum. SPEC §8 walks through every byte.
+The data `{"streetAddress":"1 Main St","city":"Denver","state":"CO","zip":"80202"}` takes 72 bytes as minified JSON and **46 bytes** as BZON, including a 10-byte header and a 4-byte checksum. SPEC §8 walks through every byte.
 
-Reading one field with the planned C API:
+Reading one field with the C API:
 
 ```c
 bzon_almanac *alm;  bzon_reader *r;  bzon_cursor c;
@@ -77,7 +77,7 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 ## Documentation
 
 - **[docs/SPEC.md](docs/SPEC.md)**: the binary format and the almanac language. Normative.
-- **[docs/API.md](docs/API.md)**: the planned C API, tools (`bzonc`, `bzon`), build options and implementation milestones.
+- **[docs/API.md](docs/API.md)**: the C API, tools (`bzonc`, `bzon`), build options and implementation milestones.
 - **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**: speed and size compared with JSON, and how to run the benchmarks.
 - **[samples/](samples/)**: sample JSON data with matching almanacs (`*.almanac.json`).
 
@@ -87,8 +87,8 @@ Size is a side benefit, not the main goal. Sizes in bytes; uncompressed BZON inc
 
 | File | JSON (minified) | BZON | BZON + zlib | minified JSON + zlib |
 |---|---|---|---|---|
-| `samples/bios.json` | 56,697 | 46,953 | 10,351 | 9,507 |
-| `samples/employees.json` | 4,472 | 2,344 | 1,542 | 1,427 |
+| `samples/bios.json` | 56,697 | 46,957 | 10,355 | 9,507 |
+| `samples/employees.json` | 4,472 | 2,348 | 1,546 | 1,427 |
 
 Compressed JSON comes out about 8% smaller, because zlib removes repeated key names almost for free. But compressed JSON has to be inflated *and* fully parsed before you can read anything. Compressed BZON needs one inflate, and then any value can be reached by skipping, with no parsing. For large, blob-heavy files, leave whole-file compression off and mark blobs `compress` instead. Opening the file then costs nothing, and you pay only for the blobs you read.
 

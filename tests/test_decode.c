@@ -33,7 +33,7 @@ static char *read_file(const char *rel, size_t *len) {
 }
 
 static bzon_status encode(const bzon_almanac *a, const char *json, uint32_t flags, bzon_buffer *out) {
-    bzon_encode_opts o = { flags, -1, BZON_MAX_DEPTH_LIMIT };
+    bzon_encode_opts o = { flags, -1, BZON_MAX_DEPTH_LIMIT, 0 };
     bzon_error e;
     bzon_status st = bzon_encode_json(a, json, strlen(json), &o, out, &e);
     if (st != BZON_OK) fprintf(stderr, "  encode: %s at %s\n", e.message, e.path);
@@ -83,7 +83,7 @@ static const char address_almanac[] =
 
 /* SPEC §8, without the CRC trailer's bytes being recomputed by hand: see fix_crc. */
 static const char spec8_hex[] =
-    "2C B0 00 01 00 10 00 1D 00"
+    "2C B0 01 01 00 10 FC 41 BF AD 00 1D 00"
     "01 09 00 31 20 4D 61 69 6E 20 53 74"
     "02 06 00 44 65 6E 76 65 72"
     "03 00 04 38 30 32 30 32"
@@ -91,7 +91,7 @@ static const char spec8_hex[] =
 
 /* Recompute the CRC trailer of an uncompressed container with C=1. */
 static void fix_crc(uint8_t *p, size_t n) {
-    bzon_put_le(p + n - 4, bzon_crc32(0, p + 6, n - 10), 4);
+    bzon_put_le(p + n - 4, bzon_crc32(0, p + 10, n - 14), 4);
 }
 
 /* ---- The SPEC §8 container through every reading API ----------------------- */
@@ -114,7 +114,7 @@ static void test_spec_example(void) {
     CHECK_EQ(bzon_cursor_key(root, "city", &c), BZON_OK);
     CHECK_EQ(bzon_cursor_string(c, &s, &len), BZON_OK);
     CHECK(len == 6 && memcmp(s, "Denver", 6) == 0);
-    CHECK(s == (const char *)buf + 24);   /* zero-copy */
+    CHECK(s == (const char *)buf + 28);   /* zero-copy */
     CHECK_EQ(bzon_cursor_key(root, "state", &c), BZON_OK);
     uint32_t idx;
     const char *name;
@@ -544,14 +544,19 @@ static void test_header(void) {
     bzon_error e;
 #define MUT(off, val) (memcpy(b, good, n), b[off] = (uint8_t)(val), b)
     CHECK_EQ(open_status(a, good, n, true, &e), BZON_OK);
-    CHECK_EQ(open_status(a, good, 5, true, &e), BZON_E_FORMAT);
+    CHECK_EQ(open_status(a, good, 9, true, &e), BZON_E_FORMAT);
     CHECK_EQ(open_status(a, MUT(0, 0x2D), n, true, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "not a BZON container (bad magic)");
-    CHECK_EQ(open_status(a, MUT(2, 1), n, true, &e), BZON_E_VERSION);
+    CHECK_EQ(open_status(a, MUT(2, 0), n, true, &e), BZON_E_VERSION);    /* the draft format */
+    CHECK_EQ(open_status(a, MUT(2, 2), n, true, &e), BZON_E_VERSION);
     CHECK_EQ(e.offset, 2);
     CHECK_EQ(open_status(a, MUT(5, 0x30), n, true, &e), BZON_E_VERSION);
     CHECK_EQ(open_status(a, MUT(3, 2), n, true, &e), BZON_E_ALMANAC_MISMATCH);
     CHECK_STR(e.message, "container is for almanac ID 0x0002, not 0x0001");
+    CHECK_EQ(open_status(a, MUT(6, 0xFD), n, false, &e), BZON_E_ALMANAC_MISMATCH);
+    CHECK_STR(e.message, "almanac 0x0001 has changed since the container was written "
+                         "(fingerprint 0xadbf41fd, not 0xadbf41fc)");
+    CHECK_EQ(e.offset, 6);
     CHECK_EQ(open_status(a, MUT(5, 0x18), n, true, &e), BZON_E_ALMANAC_MISMATCH);
 #ifdef BZON_HAVE_ZLIB
     CHECK_EQ(open_status(a, MUT(5, 0x01), n, true, &e), BZON_E_ZLIB);   /* not a zlib stream */
@@ -560,16 +565,16 @@ static void test_header(void) {
 #endif
     CHECK_EQ(open_status(a, MUT(5, 0x11), n, true, &e), BZON_E_FORMAT);
     /* A wrong CRC is only noticed when asked for. */
-    CHECK_EQ(open_status(a, MUT(41, 0), n, true, &e), BZON_E_CHECKSUM);
-    CHECK_EQ(e.offset, 38);
-    CHECK_EQ(open_status(a, MUT(41, 0), n, false, &e), BZON_OK);
+    CHECK_EQ(open_status(a, MUT(45, 0), n, true, &e), BZON_E_CHECKSUM);
+    CHECK_EQ(e.offset, 42);
+    CHECK_EQ(open_status(a, MUT(45, 0), n, false, &e), BZON_OK);
     /* W = 3 changes every field: the root length no longer matches. */
     CHECK_EQ(open_status(a, MUT(5, 0x12), n, false, &e), BZON_E_FORMAT);
-    CHECK_EQ(open_status(a, MUT(6, 1), n, false, &e), BZON_E_FORMAT);
+    CHECK_EQ(open_status(a, MUT(10, 1), n, false, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "root identifier is not 0");
-    CHECK_EQ(open_status(a, MUT(7, 0x1C), n, false, &e), BZON_E_FORMAT);
+    CHECK_EQ(open_status(a, MUT(11, 0x1C), n, false, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "trailing bytes after the root value");
-    CHECK_EQ(open_status(a, MUT(7, 0x1E), n, false, &e), BZON_E_FORMAT);
+    CHECK_EQ(open_status(a, MUT(11, 0x1E), n, false, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "value extends past its container");
     /* Without the trailer (C=0) the last 4 bytes are trailing garbage. */
     CHECK_EQ(open_status(a, MUT(5, 0x00), n, false, &e), BZON_E_FORMAT);
@@ -582,6 +587,32 @@ static void test_header(void) {
     bzon_decode_opts o = { 0, BZON_MAX_DEPTH_LIMIT + 1, false, false, false };
     CHECK_EQ(bzon_reader_open(a, good, n, &o, NULL, &r, &e), BZON_E_ARG);
     bzon_almanac_free(a);
+}
+
+/* An almanac edited without a new $id must not read old files: here, swapping two
+ * properties of the same type would silently exchange their values. */
+static void test_edited_almanac(void) {
+    bzon_almanac *v1 = alm(ROOT("\"type\": \"object\", \"properties\": {"
+                                "\"hp\": {\"type\": \"u32\"}, \"gold\": {\"type\": \"u32\"}}"));
+    bzon_almanac *v2 = alm(ROOT("\"type\": \"object\", \"properties\": {"
+                                "\"gold\": {\"type\": \"u32\"}, \"hp\": {\"type\": \"u32\"}}"));
+    CHECK(v1 && v2);
+    const uint32_t flags[] = { 0, BZON_ENC_COMPRESS };
+#ifdef BZON_HAVE_ZLIB
+    const int variants = 2;
+#else
+    const int variants = 1;
+#endif
+    for (int k = 0; k < variants; k++) {
+        bzon_buffer bin = { 0 };
+        CHECK_EQ(encode(v1, "{\"hp\": 100, \"gold\": 7}", flags[k], &bin), BZON_OK);
+        bzon_error e;
+        CHECK_EQ(open_status(v1, bin.data, bin.size, true, &e), BZON_OK);
+        CHECK_EQ(open_status(v2, bin.data, bin.size, false, &e), BZON_E_ALMANAC_MISMATCH);
+        bzon_buffer_free(&bin);
+    }
+    bzon_almanac_free(v1);
+    bzon_almanac_free(v2);
 }
 
 /* Lazy reading succeeds on what it touches; decoding finds the rest. */
@@ -597,40 +628,40 @@ static void test_structure(void) {
     bzon_cursor c;
 
     /* Drop the required zip (6 bytes): fix the root length and the CRC. */
-    memcpy(b, good, 32);
-    memcpy(b + 32, good + 38, 4);
-    b[7] = 0x1D - 6;
-    fix_crc(b, 36);
-    CHECK_EQ(bzon_reader_open(a, b, 36, NULL, NULL, &r, &e), BZON_OK);
+    memcpy(b, good, 36);
+    memcpy(b + 36, good + 42, 4);
+    b[11] = 0x1D - 6;
+    fix_crc(b, 40);
+    CHECK_EQ(bzon_reader_open(a, b, 40, NULL, NULL, &r, &e), BZON_OK);
     CHECK_EQ(bzon_cursor_key(bzon_root(r), "city", &c), BZON_OK);
     CHECK_EQ(bzon_cursor_key(bzon_root(r), "zip", &c), BZON_E_NOT_FOUND);
     bzon_reader_close(r);
-    CHECK_EQ(bzon_decode(a, b, 36, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
+    CHECK_EQ(bzon_decode(a, b, 40, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK(doc == NULL && v == NULL);
     CHECK_STR(e.message, "malformed container: missing required property \"zip\"");
     CHECK_STR(e.path, "");
     bzon_decode_opts vo = { 0, 0, false, true, false };
-    CHECK_EQ(bzon_reader_open(a, b, 36, &vo, NULL, &r, &e), BZON_E_FORMAT);
+    CHECK_EQ(bzon_reader_open(a, b, 40, &vo, NULL, &r, &e), BZON_E_FORMAT);
 
     /* zip's key block repeats state's identifier. */
     memcpy(b, good, n);
-    b[32] = 0x03;
+    b[36] = 0x03;
     fix_crc(b, n);
     CHECK_EQ(bzon_decode(a, b, n, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "malformed container: key blocks are out of order or repeated");
-    CHECK_EQ(e.offset, 32);
+    CHECK_EQ(e.offset, 36);
 
     /* Unknown key identifier. */
     memcpy(b, good, n);
-    b[32] = 0x09;
+    b[36] = 0x09;
     fix_crc(b, n);
     CHECK_EQ(bzon_decode(a, b, n, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "malformed container: unknown key identifier");
-    CHECK_EQ(e.offset, 32);
+    CHECK_EQ(e.offset, 36);
 
     /* Enum index out of range: lazily only when read. */
     memcpy(b, good, n);
-    b[31] = 5;
+    b[35] = 5;
     fix_crc(b, n);
     CHECK_EQ(bzon_reader_open(a, b, n, NULL, NULL, &r, &e), BZON_OK);
     CHECK_EQ(bzon_cursor_key(bzon_root(r), "state", &c), BZON_OK);
@@ -642,19 +673,19 @@ static void test_structure(void) {
 
     /* Invalid UTF-8 is accepted unless asked for. */
     memcpy(b, good, n);
-    b[25] = 0xFF;
+    b[29] = 0xFF;
     fix_crc(b, n);
     CHECK_EQ(bzon_decode(a, b, n, NULL, NULL, &doc, &v, &e), BZON_OK);
     bzon_doc_free(doc);
     bzon_decode_opts uo = { 0, 0, false, false, true };
     CHECK_EQ(bzon_decode(a, b, n, &uo, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK_STR(e.path, "/city");
-    CHECK_EQ(e.offset, 24);
+    CHECK_EQ(e.offset, 28);
     CHECK_EQ(bzon_reader_open(a, b, n, &uo, NULL, &r, &e), BZON_E_FORMAT);
 
     /* Decoding always checks the CRC. */
     memcpy(b, good, n);
-    b[40] ^= 1;
+    b[44] ^= 1;
     CHECK_EQ(bzon_decode(a, b, n, NULL, NULL, &doc, &v, &e), BZON_E_CHECKSUM);
     bzon_buffer out = { 0 };
     CHECK(bzon_buf_puts(&out, "x"));
@@ -671,19 +702,20 @@ static void test_arrays_malformed(void) {
     bzon_buffer bin = { 0 };
     CHECK_EQ(encode(a, "[\"ab\", null, \"c\"]", BZON_ENC_NO_CHECKSUM, &bin), BZON_OK);
     /* 00 | len 0E 00 | N 03 00 | end 03 00 04 00 06 00 | 01 61 62 | 00 | 01 63 */
-    const uint8_t expect[] = { 0x2C, 0xB0, 0, 7, 0, 0, 0, 0x0E, 0, 3, 0, 3, 0, 4, 0, 6, 0,
+    uint8_t expect[] = { 0x2C, 0xB0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 0x0E, 0, 3, 0, 3, 0, 4, 0, 6, 0,
                                1, 'a', 'b', 0, 1, 'c' };
+    bzon_put_le(expect + 6, bzon_almanac_fingerprint(a), 4);
     CHECK(bin.size == sizeof expect && memcmp(bin.data, expect, sizeof expect) == 0);
     uint8_t b[64];
     bzon_doc *doc;
     bzon_value *v;
     bzon_error e;
     struct { size_t off; uint8_t val; const char *msg; } cases[] = {
-        { 15, 5, "last offset-table entry does not match the elements" },
-        { 11, 5, "offset table is not non-decreasing" },
-        { 17, 2, "invalid presence tag" },
-        { 13, 5, "null element has trailing bytes" },   /* element 1 is now [3,5): "00 01" */
-        { 9, 9, "offset table extends past the array" },
+        { 19, 5, "last offset-table entry does not match the elements" },
+        { 15, 5, "offset table is not non-decreasing" },
+        { 21, 2, "invalid presence tag" },
+        { 17, 5, "null element has trailing bytes" },   /* element 1 is now [3,5): "00 01" */
+        { 13, 9, "offset table extends past the array" },
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         memcpy(b, expect, sizeof expect);
@@ -703,7 +735,7 @@ static void test_arrays_malformed(void) {
     CHECK(a);
     CHECK_EQ(encode(a, "[1, 2]", BZON_ENC_NO_CHECKSUM, &bin), BZON_OK);
     memcpy(b, bin.data, bin.size);
-    b[9] = 3;
+    b[13] = 3;
     CHECK_EQ(bzon_decode(a, b, bin.size, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK(strstr(e.message, "array size does not match its element count"));
     bzon_reader *r;
@@ -721,7 +753,8 @@ static void test_arrays_malformed(void) {
     /* A bool byte other than 0 or 1. */
     a = alm(ROOT("\"type\": \"bool\""));
     CHECK(a);
-    uint8_t bb[] = { 0x2C, 0xB0, 0, 7, 0, 0, 0, 2 };
+    uint8_t bb[] = { 0x2C, 0xB0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 2 };
+    bzon_put_le(bb + 6, bzon_almanac_fingerprint(a), 4);
     CHECK_EQ(bzon_decode(a, bb, sizeof bb, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "malformed container: invalid bool byte");
     bzon_almanac_free(a);
@@ -997,6 +1030,7 @@ int main(void) {
     RUN(test_cursor);
     RUN(test_scalar_access);
     RUN(test_header);
+    RUN(test_edited_almanac);
     RUN(test_structure);
     RUN(test_arrays_malformed);
     RUN(test_corruption);
