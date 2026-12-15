@@ -1,0 +1,37 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+out/
+
+# CMake artifacts from in-source builds
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+Testing/
+cmake_install.cmake
+compile_commands.json
+
+# Objects and binaries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.dSYM/
+
+# Fuzzing artifacts
+crash-*
+leak-*
+timeout-*
+oom-*
+
+# Editors and OS
+.cache/
+.vscode/
+.idea/
+*.swp
+.DS_Store

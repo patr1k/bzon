@@ -154,6 +154,8 @@ bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *al
 void        bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
 
 uint16_t bzon_almanac_id(const bzon_almanac *a);
+unsigned bzon_almanac_id_width(const bzon_almanac *a);              /* I: 1 or 2 (SPEC §5.2) */
+unsigned bzon_almanac_key_count(const bzon_almanac *a);             /* highest key identifier */
 uint16_t bzon_almanac_id_from_string(const char *s, size_t len);      /* SPEC §4.6 */
 void     bzon_almanac_free(bzon_almanac *a);
 ```
