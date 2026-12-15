@@ -26,13 +26,7 @@ typedef struct lin {
  * not be written anyway (W = 5 fields reach 2^40 - 1). */
 #define SIZE_CAP (UINT64_C(1) << 41)
 
-/* Path to the value being encoded, as a linked list of stack frames. Only turned into
- * a JSON pointer when an error is reported. */
-typedef struct frame {
-    const struct frame *up;
-    const char         *key;     /* object member name, or NULL for an array index */
-    size_t              index;
-} frame;
+typedef bzon_frame frame;
 
 typedef struct enc {
     const bzon_almanac *a;
@@ -53,13 +47,6 @@ typedef struct enc {
 /* Errors                                                                    */
 /* ------------------------------------------------------------------------ */
 
-static void path_of(const frame *f, bzon_path *p) {
-    if (!f) return;
-    path_of(f->up, p);
-    if (f->key) bzon_path_segment(p, f->key);
-    else bzon_path_index(p, f->index);
-}
-
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 4, 5)))
 #endif
@@ -68,7 +55,7 @@ static bool fail(enc *c, const frame *f, bzon_status st, const char *fmt, ...) {
     c->status = st;
     if (c->err) {
         bzon_path p = { { 0 }, 0 };
-        path_of(f, &p);
+        bzon_frame_path(f, &p);
         c->err->status = st;
         c->err->offset = 0;
         memcpy(c->err->path, p.s, sizeof c->err->path);

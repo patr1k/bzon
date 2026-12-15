@@ -18,6 +18,7 @@ typedef struct bzv_member {
 struct bzon_value {
     bzon_doc *doc;
     bzon_kind kind;
+    uint8_t   float_bits;   /* FLOAT: precision it was decoded from (16, 32), 0 = 64 */
     union {
         bool     b;
         int64_t  i;

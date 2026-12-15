@@ -213,7 +213,7 @@ bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
 This is the main reading API. Opening a stored (uncompressed) container is O(1) and allocates nothing beyond the reader. A cursor is a small struct passed by value, so navigating allocates nothing at all.
 
 ```c
-typedef struct bzon_decode_opts {
+typedef struct bzon_decode_opts {    /* zero fields mean the defaults */
     uint64_t max_uncompressed_size;  /* default 1 GiB; protects against zip bombs */
     uint32_t max_depth;              /* default 256, at most 4096; bounds recursion on recursive almanacs */
     bool     verify_checksum;        /* check the CRC-32 trailer at open, if present (reads the whole file) */
@@ -280,16 +280,17 @@ bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
 void        bzon_free(const bzon_reader *r, void *p, size_t len);
 
 /* Iteration over object keys (present ones only, in almanac order) or array elements. */
-typedef struct bzon_iter { bzon_cursor parent; uint64_t pos, index; } bzon_iter;
+typedef struct bzon_iter { bzon_cursor parent; uint64_t pos, index; bzon_status status; } bzon_iter;
 bzon_iter bzon_iter_begin(bzon_cursor obj_or_arr);
 bool      bzon_iter_next (bzon_iter *it, const char **key /* NULL for arrays */, bzon_cursor *value);
 /* bzon_iter_next returns false at the end, or on a malformed container; check bzon_iter_status(). */
 bzon_status bzon_iter_status(const bzon_iter *it);
 
-/* Decode a subtree into a value tree (see below; bzon_doc/bzon_value are
- * forward-declared at the top of bzon.h). */
+/* Decode a subtree into a value tree, checking all of it (see below). */
 bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
 ```
+
+A cursor checks only the bytes it reads. On a container that was not validated at open, any accessor may therefore return `BZON_E_FORMAT`, and a lookup can succeed in a container that is malformed elsewhere (for example one missing a `required` key it was not asked for). Open with `validate`, or use `bzon_decode`, to check everything.
 
 For per-value compression, strings and blobs share one set of `data` accessors. The type check (string vs blob) is the only difference between them.
 
@@ -400,8 +401,10 @@ typedef struct bzon_encode_opts {
 bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
                         const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
 
-/* Decode a whole container into a new doc. Strings and blobs are copied, so the input
- * buffer may be freed afterwards. */
+/* Decode a whole container into a new doc. Every byte is checked, as with `validate`,
+ * including the CRC-32 trailer. Strings and blobs are copied, so the input buffer may be
+ * freed afterwards. Errors carry the JSON pointer of the failing value and its byte
+ * offset in the container. */
 bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
                         const bzon_decode_opts *opts, const bzon_allocator *alloc,
                         bzon_doc **out_doc, bzon_value **out_root, bzon_error *err);
@@ -427,7 +430,8 @@ bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t siz
 JSON rules:
 
 - Integers are parsed exactly, including full-range `u64`/`s64`. They are not routed through `double`.
-- Floats are written with the shortest decimal that round-trips **at the stored precision**. An `f32` holding `6.1` prints as `6.1`, not `6.099999904632568`.
+- Floats are written with the shortest decimal that round-trips **at the stored precision**. An `f32` holding `6.1` prints as `6.1`, not `6.099999904632568`. Trees remember the precision a float was decoded from; floats built with `bzon_new_float` are `f64`.
+- Floats always look like floats: `2.0`, `-0.0`. Exponents from −5 to 15 use plain notation (`0.00001`, `1500000000000000.0`), others scientific (`1e+16`, `1e-7`). Output never depends on the C locale.
 - NaN and ±Inf have no JSON form, so `bzon_json_write` fails with `BZON_E_RANGE` if it meets one.
 - Blobs are written as standard base64 strings (RFC 4648, with padding).
 

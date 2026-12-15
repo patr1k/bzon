@@ -406,3 +406,77 @@ bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc, bzon_va
     json_doc_free(&jd);
     return st;
 }
+
+/* ------------------------------------------------------------------------ */
+/* Value tree -> JSON                                                        */
+/* ------------------------------------------------------------------------ */
+
+static bzon_status write_fail(bzon_error *err, const bzon_frame *f, bzon_status st, const char *msg) {
+    if (err) {
+        bzon_path p = { { 0 }, 0 };
+        bzon_frame_path(f, &p);
+        bzon_set_error(err, st, p.s, "%s", msg);
+    }
+    return st;
+}
+
+static bzon_status write_tree(json_writer *w, const bzon_frame *f, const bzon_value *v,
+                              unsigned depth, bzon_error *err) {
+    switch (v->kind) {
+    case BZON_KIND_NULL:  json_null(w); break;
+    case BZON_KIND_BOOL:  json_bool(w, v->u.b); break;
+    case BZON_KIND_INT:   json_s64(w, v->u.i); break;
+    case BZON_KIND_UINT:  json_u64(w, v->u.u); break;
+    case BZON_KIND_FLOAT: {
+        double d = v->u.f;
+        if (d != d || d - d != 0)
+            return write_fail(err, f, BZON_E_RANGE, d != d ? "NaN has no JSON form" : "infinity has no JSON form");
+        char text[32];
+        json_number(w, text, bzon_format_float(d, v->float_bits ? v->float_bits : 64u, text));
+        break;
+    }
+    case BZON_KIND_STRING: json_string(w, v->u.str.p, v->u.str.len); break;
+    case BZON_KIND_BLOB:   json_base64(w, v->u.str.p, v->u.str.len); break;
+    case BZON_KIND_ARRAY:
+    case BZON_KIND_OBJECT:
+        if (depth >= BZON_MAX_DEPTH_LIMIT)
+            return write_fail(err, f, BZON_E_LIMIT, "nesting is too deep");
+        if (v->kind == BZON_KIND_ARRAY) {
+            json_begin_array(w);
+            for (size_t i = 0; i < v->u.arr.count; i++) {
+                bzon_frame ef = { f, NULL, i };
+                bzon_status st = write_tree(w, &ef, v->u.arr.items[i], depth + 1, err);
+                if (st != BZON_OK) return st;
+            }
+            json_end_array(w);
+        } else {
+            json_begin_object(w);
+            for (size_t i = 0; i < v->u.obj.count; i++) {
+                const bzv_member *m = &v->u.obj.m[i];
+                bzon_frame mf = { f, m->key, 0 };
+                json_key(w, m->key, m->key_len);
+                bzon_status st = write_tree(w, &mf, m->val, depth + 1, err);
+                if (st != BZON_OK) return st;
+            }
+            json_end_object(w);
+        }
+        break;
+    }
+    return BZON_OK;
+}
+
+bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *out, bzon_error *err) {
+    if (err) memset(err, 0, sizeof *err);
+    if (!v || !out || (flags & ~(uint32_t)BZON_JSON_PRETTY)) {
+        bzon_set_error(err, BZON_E_ARG, NULL, "invalid argument");
+        return BZON_E_ARG;
+    }
+    size_t before = out->size;
+    json_writer w;
+    json_writer_init(&w, out, (flags & BZON_JSON_PRETTY) != 0);
+    bzon_status st = write_tree(&w, NULL, v, 0, err);
+    json_finish(&w);
+    if (st == BZON_OK && !w.ok) st = write_fail(err, NULL, BZON_E_NOMEM, "out of memory");
+    if (st != BZON_OK) out->size = before;
+    return st;
+}

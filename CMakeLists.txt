@@ -45,8 +45,10 @@ add_library(bzon
     src/almanac_bin.c
     src/almanac_desc.c
     src/almanac_json.c
+    src/decode.c
     src/encode.c
     src/json.c
+    src/reader.c
     src/status.c
     src/util.c
     src/value.c)

@@ -72,7 +72,7 @@ void json_error_position(bzon_error *err, const char *text, size_t len);
 
 /* ---- Writer ------------------------------------------------------------- */
 
-#define JSON_WRITER_MAX_DEPTH 1024u
+#define JSON_WRITER_MAX_DEPTH 4200u   /* above BZON_MAX_DEPTH_LIMIT */
 
 typedef struct json_writer {
     bzon_buffer *buf;
@@ -93,6 +93,10 @@ void json_string(json_writer *w, const char *s, size_t len);
 void json_u64(json_writer *w, uint64_t v);
 void json_s64(json_writer *w, int64_t v);
 void json_bool(json_writer *w, bool v);
+/* A number already formatted as JSON (e.g. by bzon_format_float). */
+void json_number(json_writer *w, const char *text, size_t len);
+/* Bytes as a standard base64 string. */
+void json_base64(json_writer *w, const void *data, size_t len);
 void json_null(json_writer *w);
 /* Append the closing newline of a pretty document (no-op when compact). */
 void json_finish(json_writer *w);

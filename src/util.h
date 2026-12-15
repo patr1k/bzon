@@ -41,6 +41,16 @@ void bzon_path_segment(bzon_path *p, const char *seg);   /* "/" + escaped segmen
 void bzon_path_index(bzon_path *p, size_t i);            /* "/" + decimal index */
 void bzon_path_restore(bzon_path *p, size_t len);
 
+/* Where a value sits in a tree being walked: a linked list of stack frames, turned into
+ * a JSON pointer only when an error is reported. */
+typedef struct bzon_frame {
+    const struct bzon_frame *up;
+    const char              *key;     /* object member name, or NULL for an array index */
+    size_t                   index;
+} bzon_frame;
+
+void bzon_frame_path(const bzon_frame *f, bzon_path *p);
+
 /* ---- Output buffers ---------------------------------------------------- */
 
 /* The allocator a buffer uses (its own, or the default). NULL if incomplete. */
@@ -70,6 +80,11 @@ static inline uint64_t bzon_get_le(const uint8_t *p, unsigned n) {
 bool bzon_f64_to_f32(double x, float *out);
 bool bzon_f64_to_f16(double x, uint16_t *out);
 double bzon_f16_to_f64(uint16_t h);
+
+/* Shortest decimal text that reads back as the same value at `bits` precision (16, 32
+ * or 64), as a JSON number: "6.1", "1e+20", "-0.0", "2.0". `d` must be finite and
+ * exactly representable at that precision. Returns the length (< 32); out is NUL-terminated. */
+size_t bzon_format_float(double d, unsigned bits, char out[32]);
 
 /* Standard base64 (RFC 4648 section 4, with padding). Decoding is strict: no
  * whitespace, padding required, and unused bits of the last character must be zero,

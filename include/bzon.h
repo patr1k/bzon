@@ -335,6 +335,120 @@ bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc,
 bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len,
                              const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
 
+/* ------------------------------------------------------------------------ */
+/* Reading: reader and cursor (SPEC §7)                                      */
+/* ------------------------------------------------------------------------ */
+
+typedef struct bzon_decode_opts {
+    uint64_t max_uncompressed_size;  /* 0 = 1 GiB; protects against zip bombs */
+    uint32_t max_depth;              /* 0 = BZON_DEFAULT_MAX_DEPTH; at most BZON_MAX_DEPTH_LIMIT */
+    bool     verify_checksum;        /* check the CRC-32 trailer at open (reads the whole file) */
+    bool     validate;               /* full structural validation at open; implies verify_checksum */
+    bool     validate_utf8;          /* also check that strings are UTF-8; implies validate */
+} bzon_decode_opts;                  /* NULL = all defaults */
+
+typedef struct bzon_reader bzon_reader;
+
+/* Open a container. Without validation this checks the header and the root's bounds
+ * only: O(1). `data` is read in place and must outlive the reader.
+ * Errors: BZON_E_FORMAT, BZON_E_VERSION, BZON_E_ALMANAC_MISMATCH, BZON_E_CHECKSUM,
+ * BZON_E_UNSUPPORTED (compressed container: not available yet), BZON_E_LIMIT,
+ * BZON_E_NOMEM, BZON_E_ARG. */
+bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
+                             const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                             bzon_reader **out, bzon_error *err);
+void        bzon_reader_close(bzon_reader *r);   /* NULL is allowed */
+
+/* A position in a container: a small value, copied freely, valid while its reader lives.
+ * Treat the fields as private. A zeroed cursor is invalid; functions given one return
+ * BZON_E_ARG. Cursors only check the bytes they touch, so on a container that was not
+ * validated at open, any accessor may return BZON_E_FORMAT. */
+typedef struct bzon_cursor {
+    const bzon_reader *reader;
+    const void        *schema;
+    const uint8_t     *payload;
+    uint64_t           size;
+    uint8_t            flags;
+} bzon_cursor;
+
+bzon_cursor bzon_root(const bzon_reader *r);
+
+bzon_type   bzon_cursor_type(bzon_cursor c);       /* the schema's type, never BZON_REF */
+bool        bzon_cursor_is_null(bzon_cursor c);
+
+/* Navigation. BZON_E_NOT_FOUND for an absent key (or one the almanac doesn't have),
+ * BZON_E_RANGE for an index out of bounds, BZON_E_TYPE on the wrong type or on null. */
+bzon_status bzon_cursor_key   (bzon_cursor obj, const char *key, bzon_cursor *out);
+bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
+bzon_status bzon_cursor_index (bzon_cursor arr, uint64_t index, bzon_cursor *out);
+uint64_t    bzon_cursor_count (bzon_cursor arr);   /* element count; 0 for non-arrays or on error */
+
+/* RFC 6901 JSON pointer from c, e.g. "/41/firstName". "" is c itself. */
+bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *out);
+
+/* Scalars. The integer accessors read any integer type whose value fits the result
+ * (BZON_E_RANGE otherwise); bzon_cursor_double reads any numeric type. */
+bzon_status bzon_cursor_bool  (bzon_cursor c, bool *out);
+bzon_status bzon_cursor_int   (bzon_cursor c, int64_t *out);
+bzon_status bzon_cursor_uint  (bzon_cursor c, uint64_t *out);
+bzon_status bzon_cursor_double(bzon_cursor c, double *out);
+/* Enum index and name (a NUL-terminated string owned by the almanac); either may be NULL. */
+bzon_status bzon_cursor_enum  (bzon_cursor c, uint32_t *index, const char **name);
+
+/* Zero-copy pointers into the container, valid while the reader lives. Strings are NOT
+ * NUL-terminated. BZON_E_COMPRESSED for a value stored compressed (SPEC §6.3). */
+bzon_status bzon_cursor_string(bzon_cursor c, const char **data, size_t *len);
+bzon_status bzon_cursor_blob  (bzon_cursor c, const void **data, size_t *len);
+
+/* For strings and blobs, stored or compressed alike. */
+bool        bzon_cursor_is_compressed(bzon_cursor c);
+bzon_status bzon_cursor_data_size(bzon_cursor c, uint64_t *size);   /* uncompressed size */
+/* Copy the bytes into dst (at least data_size bytes). */
+bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size);
+/* Or into memory from the reader's allocator; release it with bzon_free. */
+bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
+void        bzon_free(const bzon_reader *r, void *p, size_t len);
+
+/* Iterate over the present keys of an object (in almanac order) or over the elements of
+ * an array. bzon_iter_next returns false at the end or on an error: bzon_iter_status
+ * tells them apart. `key` is NULL for arrays. */
+typedef struct bzon_iter {
+    bzon_cursor parent;
+    uint64_t    pos, index;
+    bzon_status status;
+} bzon_iter;
+
+bzon_iter   bzon_iter_begin(bzon_cursor obj_or_arr);
+bool        bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor *value);
+bzon_status bzon_iter_status(const bzon_iter *it);
+
+/* Decode the subtree at c into a value tree in `doc` (fully checked). Enums become their
+ * names, unsigned integers UINT, signed INT, floats FLOAT. */
+bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
+
+/* Decode a whole container into a new doc (free with bzon_doc_free). Every byte is
+ * checked, as with `validate`. Strings and blobs are copied: `data` may be freed after. */
+bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
+                        const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                        bzon_doc **out_doc, bzon_value **out_root, bzon_error *err);
+
+/* ------------------------------------------------------------------------ */
+/* JSON output                                                               */
+/* ------------------------------------------------------------------------ */
+
+enum { BZON_JSON_PRETTY = 1u << 0 };
+
+/* Write a tree as JSON, appended to `out`. Floats use the shortest text that reads back
+ * as the same value at the precision they were decoded from (an f32 6.1 prints as 6.1).
+ * Blobs are base64 strings. Errors: BZON_E_RANGE (NaN or infinity), BZON_E_LIMIT (deeper
+ * than BZON_MAX_DEPTH_LIMIT), BZON_E_NOMEM, BZON_E_ARG. */
+bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *out, bzon_error *err);
+
+/* Container -> JSON text, without building a tree. Same checks as bzon_decode. */
+bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t size,
+                             const bzon_decode_opts *opts, uint32_t json_flags,
+                             bzon_buffer *out, bzon_error *err);
+
 #ifdef __cplusplus
 }
 #endif

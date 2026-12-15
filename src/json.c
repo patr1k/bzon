@@ -569,6 +569,25 @@ void json_bool(json_writer *w, bool v) {
     put(w, v ? "true" : "false", v ? 4 : 5);
 }
 
+void json_number(json_writer *w, const char *text, size_t len) {
+    before_item(w);
+    put(w, text, len);
+}
+
+void json_base64(json_writer *w, const void *data, size_t len) {
+    before_item(w);
+    size_t n = bzon_base64_encoded_len(len);
+    if (!w->ok || n > SIZE_MAX - 2 || !bzon_buf_reserve(w->buf, n + 2)) {
+        w->ok = false;
+        return;
+    }
+    uint8_t *p = w->buf->data + w->buf->size;
+    p[0] = '"';
+    bzon_base64_encode(data, len, (char *)p + 1);
+    p[n + 1] = '"';
+    w->buf->size += n + 2;
+}
+
 void json_null(json_writer *w) {
     before_item(w);
     put(w, "null", 4);

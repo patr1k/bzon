@@ -175,6 +175,13 @@ void bzon_path_index(bzon_path *p, size_t i) {
     bzon_path_raw(p, num);
 }
 
+void bzon_frame_path(const bzon_frame *f, bzon_path *p) {
+    if (!f) return;
+    bzon_frame_path(f->up, p);
+    if (f->key) bzon_path_segment(p, f->key);
+    else bzon_path_index(p, f->index);
+}
+
 void bzon_path_restore(bzon_path *p, size_t len) {
     p->len = len;
     p->s[len] = '\0';
@@ -416,4 +423,67 @@ void bzon_base64_decode(const char *s, size_t len, uint8_t *out) {
         if (n > 1) *out++ = (uint8_t)(v >> 8);
         if (n > 2) *out++ = (uint8_t)v;
     }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Shortest float formatting                                                 */
+/* ------------------------------------------------------------------------ */
+
+static bool same_at(double a, double b, unsigned bits) {
+    if (bits == 64) return a == b;
+    if (bits == 32) {
+        float fa, fb;
+        return bzon_f64_to_f32(a, &fa) && bzon_f64_to_f32(b, &fb) && fa == fb;
+    }
+    uint16_t ha, hb;
+    return bzon_f64_to_f16(a, &ha) && bzon_f64_to_f16(b, &hb) && ha == hb;
+}
+
+size_t bzon_format_float(double d, unsigned bits, char out[32]) {
+    /* Find the fewest significant digits that read back as d; 17, 9 and 5 always do. */
+    int max_prec = bits == 64 ? 17 : bits == 32 ? 9 : 5;
+    char buf[48];
+    for (int prec = 1; prec <= max_prec; prec++) {
+        snprintf(buf, sizeof buf, "%.*e", prec - 1, d);
+        if (same_at(strtod(buf, NULL), d, bits)) break;
+    }
+    /* buf is [-]d[<point>ddd]e(+|-)xx, the point depending on the locale. Collect the
+     * digits and the exponent, then lay them out ourselves. */
+    char digits[24];
+    size_t nd = 0;
+    const char *p = buf;
+    bool neg = *p == '-';
+    if (neg) p++;
+    while (*p && *p != 'e') {
+        if (*p >= '0' && *p <= '9' && nd < sizeof digits) digits[nd++] = *p;
+        p++;
+    }
+    int exp = *p == 'e' ? atoi(p + 1) : 0;
+    while (nd > 1 && digits[nd - 1] == '0') nd--;   /* trailing zeros carry nothing */
+
+    size_t len = 0;
+    if (neg) out[len++] = '-';
+    if (exp >= -5 && exp <= 15) {
+        if (exp < 0) {                                  /* 0.000ddd */
+            out[len++] = '0';
+            out[len++] = '.';
+            for (int i = -1; i > exp; i--) out[len++] = '0';
+            for (size_t i = 0; i < nd; i++) out[len++] = digits[i];
+        } else {                                        /* ddd[000].ddd or ddd.0 */
+            size_t whole = (size_t)exp + 1;
+            for (size_t i = 0; i < whole; i++) out[len++] = i < nd ? digits[i] : '0';
+            out[len++] = '.';
+            if (nd > whole) for (size_t i = whole; i < nd; i++) out[len++] = digits[i];
+            else out[len++] = '0';
+        }
+    } else {                                            /* d[.ddd]e[+-]x */
+        out[len++] = digits[0];
+        if (nd > 1) {
+            out[len++] = '.';
+            for (size_t i = 1; i < nd; i++) out[len++] = digits[i];
+        }
+        len += (size_t)snprintf(out + len, 32 - len, "e%c%d", exp < 0 ? '-' : '+', exp < 0 ? -exp : exp);
+    }
+    out[len] = '\0';
+    return len;
 }
