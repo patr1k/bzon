@@ -7,6 +7,7 @@
  */
 #include "almanac.h"
 
+#include <stddef.h>
 #include <stdio.h>
 
 #define BZAL_FILE_HEADER 32u
@@ -31,20 +32,157 @@ static uint64_t get_le(const uint8_t *p, unsigned n) {
     return v;
 }
 
-bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out) {
+/* ---- Field walk ------------------------------------------------------------------- */
+
+typedef struct walk {
+    const uint8_t *b;
+    bzal_field_fn  fn;
+    void          *ctx;
+} walk;
+
+static uint32_t rd32(const walk *w, uint32_t off) {
+    uint32_t v;
+    memcpy(&v, w->b + off, sizeof v);
+    return v;
+}
+
+#define FIELD(w, base, type, member) \
+    (w)->fn((w)->ctx, (uint32_t)((base) + offsetof(type, member)), \
+            (uint32_t)sizeof(((type *)0)->member), (unsigned)sizeof(((type *)0)->member))
+#define BYTES(w, base, type, member) \
+    (w)->fn((w)->ctx, (uint32_t)((base) + offsetof(type, member)), \
+            (uint32_t)sizeof(((type *)0)->member), 1)
+
+static void walk_str(const walk *w, uint32_t off) {
+    if (!off) return;
+    w->fn(w->ctx, off - 4, 4, 4);
+    w->fn(w->ctx, off, rd32(w, off - 4) + 1, 1);
+}
+
+static void walk_u32s(const walk *w, uint32_t off, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) w->fn(w->ctx, off + 4 * i, 4, 4);
+}
+
+static void walk_node(const walk *w, uint32_t off) {
+    bzal_node n;
+    memcpy(&n, w->b + off, sizeof n);
+    BYTES(w, off, bzal_node, type);
+    BYTES(w, off, bzal_node, flags);
+    FIELD(w, off, bzal_node, scratch);
+    FIELD(w, off, bzal_node, description);
+    FIELD(w, off, bzal_node, length);
+    FIELD(w, off, bzal_node, max_length);
+    FIELD(w, off, bzal_node, size);
+    FIELD(w, off, bzal_node, count);
+    FIELD(w, off, bzal_node, list);
+    FIELD(w, off, bzal_node, items);
+    FIELD(w, off, bzal_node, ref_name);
+    FIELD(w, off, bzal_node, hash);
+    FIELD(w, off, bzal_node, hash_mask);
+    walk_str(w, n.description);
+    switch (n.type) {
+    case BZON_OBJECT:
+        for (uint32_t i = 0; i < n.count; i++) {
+            uint32_t p = n.list + i * (uint32_t)sizeof(bzal_prop);
+            FIELD(w, p, bzal_prop, name);
+            FIELD(w, p, bzal_prop, node);
+            FIELD(w, p, bzal_prop, id);
+            BYTES(w, p, bzal_prop, required);
+            BYTES(w, p, bzal_prop, reserved);
+            walk_str(w, rd32(w, p + (uint32_t)offsetof(bzal_prop, name)));
+        }
+        break;
+    case BZON_ARRAY:
+        walk_u32s(w, n.list, n.count);
+        break;
+    case BZON_ENUM:
+        walk_u32s(w, n.list, n.count);
+        for (uint32_t i = 0; i < n.count; i++) walk_str(w, rd32(w, n.list + 4 * i));
+        break;
+    case BZON_REF:
+        walk_str(w, n.ref_name);
+        break;
+    default:
+        break;
+    }
+    if (n.hash) walk_u32s(w, n.hash, n.hash_mask + 1);
+}
+
+void bzal_block_fields(const uint8_t *block, bzal_field_fn fn, void *ctx) {
+    walk w = { block, fn, ctx };
+    bzal_block h;
+    memcpy(&h, block, sizeof h);
+    FIELD(&w, 0, bzal_block, size);
+    FIELD(&w, 0, bzal_block, layout_version);
+    FIELD(&w, 0, bzal_block, almanac_id);
+    FIELD(&w, 0, bzal_block, root);
+    FIELD(&w, 0, bzal_block, description);
+    FIELD(&w, 0, bzal_block, id_string);
+    FIELD(&w, 0, bzal_block, def_count);
+    FIELD(&w, 0, bzal_block, defs);
+    FIELD(&w, 0, bzal_block, key_count);
+    FIELD(&w, 0, bzal_block, keys);
+    FIELD(&w, 0, bzal_block, node_count);
+    FIELD(&w, 0, bzal_block, nodes);
+    BYTES(&w, 0, bzal_block, id_width);
+    BYTES(&w, 0, bzal_block, reserved);
+    walk_str(&w, h.description);
+    walk_str(&w, h.id_string);
+    for (uint32_t i = 0; i < h.def_count; i++) {
+        uint32_t d = h.defs + i * (uint32_t)sizeof(bzal_def);
+        FIELD(&w, d, bzal_def, name);
+        FIELD(&w, d, bzal_def, node);
+        walk_str(&w, rd32(&w, d));
+    }
+    for (uint32_t i = 0; i <= h.key_count; i++) {
+        uint32_t k = h.keys + i * (uint32_t)sizeof(bzal_key);
+        FIELD(&w, k, bzal_key, object);
+        FIELD(&w, k, bzal_key, prop);
+    }
+    walk_u32s(&w, h.nodes, h.node_count);
+    for (uint32_t i = 0; i < h.node_count; i++) walk_node(&w, rd32(&w, h.nodes + 4 * i));
+}
+
+/* Reverse every integer field of `b` (a copy of the host-order block `src`). */
+typedef struct swap_ctx {
+    uint8_t *b;
+} swap_ctx;
+
+static void swap_field(void *ctx, uint32_t off, uint32_t len, unsigned width) {
+    (void)len;
+    uint8_t *p = ((swap_ctx *)ctx)->b + off;
+    for (unsigned i = 0; i < width / 2; i++) {
+        uint8_t t = p[i];
+        p[i] = p[width - 1 - i];
+        p[width - 1 - i] = t;
+    }
+}
+
+bzon_status bzal_save(const bzon_almanac *a, bool big_endian, bzon_buffer *out) {
     if (!a || !out || !bzon_buf_allocator(out)) return BZON_E_ARG;
+    uint8_t order = big_endian ? ORDER_BIG : ORDER_LITTLE;
     uint8_t h[BZAL_FILE_HEADER] = { 'B', 'Z', 'A', 'L' };
     put_le(h + 4, BZON_ALMANAC_LAYOUT_VERSION, 2);
-    h[6] = host_order();
+    h[6] = order;
     put_le(h + 8, bzal_header(a)->almanac_id, 2);
-    put_le(h + 12, bzon_crc32(0, a->block, a->block_size), 4);
     put_le(h + 16, a->block_size, 8);
 
+    size_t start = out->size;
     if (a->block_size > SIZE_MAX - sizeof h || !bzon_buf_reserve(out, sizeof h + a->block_size))
         return BZON_E_NOMEM;
     bzon_buf_append(out, h, sizeof h);           /* cannot fail after the reserve */
     bzon_buf_append(out, a->block, a->block_size);
+    uint8_t *block = out->data + start + sizeof h;
+    if (order != host_order()) {
+        swap_ctx sc = { block };
+        bzal_block_fields(a->block, swap_field, &sc);   /* walk the original, swap the copy */
+    }
+    put_le(out->data + start + 12, bzon_crc32(0, block, a->block_size), 4);
     return BZON_OK;
+}
+
+bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out) {
+    return bzal_save(a, host_order() == ORDER_BIG, out);
 }
 
 /* The block must be exactly what the compiler produces from its own description. */

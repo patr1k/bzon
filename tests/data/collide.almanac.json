@@ -1,0 +1,8 @@
+{
+  "$id": "tests/collide",
+  "type": "object",
+  "properties": {
+    "a_b": { "type": "u8" },
+    "a":   { "type": "object", "properties": { "b": { "type": "u8" } } }
+  }
+}

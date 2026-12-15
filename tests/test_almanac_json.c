@@ -722,6 +722,86 @@ static void test_out_of_memory(void) {
     bzon_almanac_free(ref);
 }
 
+/* ---- Byte order --------------------------------------------------------------- */
+
+typedef struct cover {
+    uint32_t *start;      /* per byte: 1 + offset of the field that covers it, 0 = none */
+    uint8_t  *width;      /* per field start: its integer width (1 = bytes) */
+    size_t    size;
+    int       bad;
+} cover;
+
+static void cover_field(void *ctx, uint32_t off, uint32_t len, unsigned width) {
+    cover *c = (cover *)ctx;
+    if ((uint64_t)off + len > c->size || len == 0 || (width > 1 && (len != width || off % width))) {
+        c->bad = 1;
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        if (c->start[off + i] && c->start[off + i] != off + 1) c->bad = 1;   /* overlaps another field */
+        c->start[off + i] = off + 1;
+    }
+    c->width[off] = (uint8_t)width;
+}
+
+static void check_coverage(const char *text, size_t len) {
+    bzon_almanac *a = from_json(text, len);
+    CHECK(a);
+    size_t n = a->block_size;
+    cover c = { (uint32_t *)calloc(n, sizeof(uint32_t)), (uint8_t *)calloc(n, 1), n, 0 };
+    CHECK(c.start && c.width);
+    bzal_block_fields(a->block, cover_field, &c);
+    CHECK(!c.bad);
+    for (size_t i = 0; i < n; i++)
+        if (!c.start[i]) CHECK_EQ(a->block[i], 0);   /* only zero padding is left over */
+
+    /* The two byte orders differ exactly by reversing each integer field. */
+    bzon_buffer le = { 0 }, be = { 0 };
+    CHECK_EQ(bzal_save(a, false, &le), BZON_OK);
+    CHECK_EQ(bzal_save(a, true, &be), BZON_OK);
+    CHECK_EQ(le.size, be.size);
+    CHECK_EQ(le.data[6], 1);
+    CHECK_EQ(be.data[6], 2);
+    CHECK(memcmp(le.data + 32, a->block, n) == 0);          /* this test runs little-endian */
+    const uint8_t *lb = le.data + 32, *bb = be.data + 32;
+    for (size_t i = 0; i < n; i++) {
+        unsigned w = c.start[i] == i + 1 ? c.width[i] : 0;
+        if (w > 1) {
+            for (unsigned k = 0; k < w; k++) CHECK_EQ(bb[i + k], lb[i + w - 1 - k]);
+            i += w - 1;
+        } else if (!c.start[i] || c.width[c.start[i] - 1] == 1) {
+            CHECK_EQ(bb[i], lb[i]);
+        }
+    }
+    CHECK_EQ(bb[0], 0);   /* the block size field is big-endian: its high byte is first */
+    /* Our own loader refuses the other byte order. */
+    bzon_almanac *x = NULL;
+    bzon_error e;
+    CHECK_EQ(bzon_almanac_load(be.data, be.size, 0, NULL, &x, &e), BZON_E_UNSUPPORTED);
+    CHECK_EQ(bzon_almanac_load(le.data, le.size, 0, NULL, &x, &e), BZON_OK);
+    bzon_almanac_free(x);
+    bzon_buffer_free(&le);
+    bzon_buffer_free(&be);
+    free(c.start);
+    free(c.width);
+    bzon_almanac_free(a);
+}
+
+static void test_byte_order(void) {
+    check_coverage(ex1_json, sizeof ex1_json - 1);
+    check_coverage(ex2_json, sizeof ex2_json - 1);
+    check_coverage(ex3_json, sizeof ex3_json - 1);
+    check_coverage(features_json, sizeof features_json - 1);
+    const char *names[] = { "samples/employees.almanac.json", "samples/bios.almanac.json" };
+    for (int k = 0; k < 2; k++) {
+        size_t n;
+        char *t = read_file(names[k], &n);
+        CHECK(t);
+        check_coverage(t, n);
+        free(t);
+    }
+}
+
 int main(void) {
     RUN(test_spec_examples);
     RUN(test_json_matches_c_description);
@@ -737,5 +817,6 @@ int main(void) {
     RUN(test_bzal_header);
     RUN(test_bzal_corruption);
     RUN(test_out_of_memory);
+    RUN(test_byte_order);
     return TEST_EXIT();
 }

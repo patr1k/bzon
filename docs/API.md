@@ -466,6 +466,8 @@ bzonc --id "game/scene-v1"                   # → 0x6d93
 | `--no-keys`, `--no-enums` | Leave out those constant groups. |
 | `--depfile FILE` | Write a Make/Ninja depfile, so build systems rebuild when the JSON changes. |
 
+The input may be a JSON almanac or a `.bzal` file (checked in full, as an untrusted file). Exit codes are 0 for success, 1 for an invalid almanac or an I/O error, and 2 for a usage error. Almanac errors are printed as `file:line:column: error: message (at /json/pointer)`, which IDEs and build logs pick up. A header is written only after the whole almanac has compiled and every generated name has been checked, so a failed run leaves the previous output untouched.
+
 #### What the generated header contains
 
 For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -o alm_scene.h` produces roughly:
@@ -484,17 +486,19 @@ For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -
 
 #define ALM_SCENE_ID  0x6d93u          /* almanac ID, as written in container headers */
 
-/* Key identifiers (SPEC §4.5), named by schema path. Use with bzon_cursor_key_id(). */
-#define ALM_SCENE_KEY_NODE_NAME      1u
-#define ALM_SCENE_KEY_NODE_POSITION  2u
-#define ALM_SCENE_KEY_NODE_MESH      3u
-#define ALM_SCENE_KEY_NODE_CHILDREN  4u
+/* Key identifiers (SPEC 4.5), named by schema path. Use with bzon_cursor_key_id(). */
+#define ALM_SCENE_KEY_NODE_NAME     1u
+#define ALM_SCENE_KEY_NODE_POSITION 2u
+#define ALM_SCENE_KEY_NODE_MESH     3u
+#define ALM_SCENE_KEY_NODE_CHILDREN 4u
 
-/* The compiled almanac block (.bzal contents), 8-byte aligned for in-place loading. */
-BZON_ALIGNED(8) static const unsigned char alm_scene_bzal[] = {
-    0x42, 0x5a, 0x41, 0x4c, 0x01, 0x00, 0x01, 0x00, /* ... */
+/* The compiled almanac (.bzal file), 8-byte aligned for in-place loading. */
+BZON_ALIGNED(8) static const unsigned char alm_scene_bzal[920] = {
+    0x42, 0x5a, 0x41, 0x4c, 0x01, 0x00, 0x01, 0x00, 0x93, 0x6d, 0x00, 0x00,
+    /* ... */
 };
 
+/* Load it in place: no parsing, no copy. Free with bzon_almanac_free(). */
 static inline bzon_status alm_scene_load(bzon_almanac **out) {
     return bzon_almanac_load(alm_scene_bzal, sizeof alm_scene_bzal,
                              BZON_ALM_LOAD_IN_PLACE | BZON_ALM_LOAD_TRUSTED, NULL, out, NULL);
@@ -506,25 +510,30 @@ static inline bzon_status alm_scene_load(bzon_almanac **out) {
 Enum fields also get a C enum. For example, `status` in `samples/employees.almanac.json` generates:
 
 ```c
+/* Enum at /items/properties/employee/properties/projects/items/properties/tasks/items/properties/status.
+   Compare with the index from bzon_cursor_enum(). */
 typedef enum alm_employees_status {
     ALM_EMPLOYEES_STATUS_PENDING     = 0,
     ALM_EMPLOYEES_STATUS_IN_PROGRESS = 1,
     ALM_EMPLOYEES_STATUS_COMPLETED   = 2
-} alm_employees_status;   /* compare with the index from bzon_cursor_enum() */
+} alm_employees_status;
 ```
 
 Naming rules:
 
 - **Key constants** are `PREFIX_KEY_` plus the property's schema path, upper-cased, with array levels dropped. A path that passes through a `$defs` entry starts at the definition's name, as in `NODE_NAME` above. So `/employee/department/manager/name` becomes `ALM_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_MANAGER_NAME`.
-- **Enum constants** are `PREFIX_<FIELD>_<VALUE>`.
-- Characters that are not alphanumeric become `_`, and a leading digit gets a `_` in front.
-- If two names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix.
+- **Enum constants** are `PREFIX_<FIELD>_<VALUE>`, and the type is `prefix_<field>`. FIELD is the name of the property that holds the enum, also through arrays (`tags: {items: {enum: …}}` gives `TAGS`). It is the definition's name for an enum that is itself a `$defs` entry, and `ROOT` for an enum root. A property that refers to a `$defs` enum uses that definition's type, which is emitted once.
+- Enums with the same FIELD and the same values (say `status` in two objects) are emitted once. If their values differ, `bzonc` fails and names both.
+- Characters other than ASCII letters and digits become `_`, one per character (so `état` gives `_TAT`). If the whole prefix starts with a digit, it gets a `_` in front. Name parts are upper-cased as they are, so `projectId` gives `PROJECTID`.
+- If two generated names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix. This covers keys, enum constants, enum types, and the fixed names (`PREFIX_ID`, `PREFIX_H`, `prefix_bzal`, `prefix_load`).
 
 Other properties of the header:
 
-- It compiles as **C99/C11 and as C++**. `BZON_ALIGNED` is defined in `bzon.h` and maps to `_Alignas`, `alignas`, or the compiler attribute.
+- It compiles as **C99/C11 and as C++** (the tests build it with `-std=c99`, the default C11 flags, and `-std=c++11`, all with `-Wpedantic -Werror`). `BZON_ALIGNED` is defined in `bzon.h` and maps to `_Alignas`, `alignas`, or the compiler attribute.
 - **Single header vs. split:** the default is one header with `static const` data, the simplest thing to drop into a game. Compilers discard it from translation units that don't call `alm_scene_load`. For a big almanac included from many files, use `--split` so the data exists once.
-- Output is **deterministic**: the same input always gives byte-identical files, so generated headers can be committed and diffed.
+- Output is **deterministic**: the same input always gives byte-identical files, so generated headers can be committed and diffed. Only the input's file name (not its directory) appears in the output.
+- **`--split`** writes `alm_scene.c` next to `alm_scene.h` (`.cpp` next to `.hpp`), with `extern "C"` declarations in the header.
+- **`--endian big`** byte-swaps every integer field of the block. Such a header loads only on big-endian targets; a mismatch is reported by `alm_scene_load` as `BZON_E_UNSUPPORTED`.
 
 Reading with generated constants (no strings at all on the hot path):
 
@@ -553,6 +562,11 @@ bzon_add_almanac(mygame                       # target that uses the header
 
 Editing the JSON regenerates the header on the next build. Almanac errors show up as build errors, reported with the JSON file and line.
 
+- The header (and with `SPLIT` its `.c`) is added to the target's sources. Its directory is added to the include path as `PUBLIC`, so a library that carries almanacs passes them on.
+- The target must link `bzon::bzon` itself.
+- Other options: `NO_DATA`, `NO_KEYS`, `NO_ENUMS`.
+- Within libbzon's own build (`add_subdirectory`), the function is available without `find_package`.
+
 ### `bzon`: data tool
 
 ```
@@ -575,6 +589,7 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
     - `compress` fields are written raw (tag `0x00`), which is still valid;
     - CRC-32 keeps working, because the library has its own implementation. (Bundling miniz as an alternative for console targets can come later.)
   - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`, `BZON_BUILD_FUZZERS` (fuzzers need clang/libFuzzer).
+  - `BZON_INSTALL` (default `ON` for a top-level build): install rules and a CMake package (`find_package(bzon)` gives `bzon::bzon`, `bzon::bzonc` and `bzon_add_almanac`).
   - When cross-compiling a game, build `bzonc` for the host and point `bzon_add_almanac` at it with `BZON_BZONC_EXECUTABLE`.
 
 ```

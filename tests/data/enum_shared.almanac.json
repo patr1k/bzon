@@ -1,0 +1,13 @@
+{
+  "$id": "tests/enum-shared",
+  "$defs": {
+    "9lives": { "type": "object", "properties": { "x-y": { "type": "u8" }, "état": { "type": "u8" } } }
+  },
+  "type": "object",
+  "properties": {
+    "job":   { "type": "object", "properties": { "status": { "enum": ["Open", "Closed"] } } },
+    "task":  { "type": "object", "properties": { "status": { "enum": ["Open", "Closed"] } } },
+    "tags":  { "type": "array", "items": { "enum": ["in-progress", "*/", "2nd"] } },
+    "cat":   { "$ref": "#/$defs/9lives" }
+  }
+}

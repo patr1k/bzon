@@ -168,4 +168,19 @@ const bzal_node *bzal_find_def(const bzon_almanac *a, const char *name, size_t l
 bzon_status bzal_block_to_desc(const uint8_t *block, size_t size, const bzon_allocator *al,
                                bzon_almanac_desc **out, bzon_error *err);
 
+/* ---- Byte order (almanac_bin.c) ------------------------------------------------- */
+
+/* Called once per field of a block: `len` bytes at `off`, which hold one integer of
+ * `width` bytes (2, 4 or 8), or `len` bytes that never change with byte order
+ * (width 1: u8 fields, reserved bytes, string contents with their NUL). */
+typedef void (*bzal_field_fn)(void *ctx, uint32_t off, uint32_t len, unsigned width);
+
+/* Report every field of a block in host byte order (a compiled or loaded almanac).
+ * Bytes that are never reported are alignment padding, and are zero. */
+void bzal_block_fields(const uint8_t *block, bzal_field_fn fn, void *ctx);
+
+/* Write the .bzal file for `a` with its block in the given byte order (true = big
+ * endian). Errors: BZON_E_ARG, BZON_E_NOMEM. */
+bzon_status bzal_save(const bzon_almanac *a, bool big_endian, bzon_buffer *out);
+
 #endif /* BZON_ALMANAC_INTERNAL_H */

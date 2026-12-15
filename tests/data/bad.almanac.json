@@ -1,0 +1,7 @@
+{
+  "$id": "tests/bad",
+  "type": "object",
+  "properties": {
+    "x": { "type": "u33" }
+  }
+}

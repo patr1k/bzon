@@ -1,0 +1,8 @@
+{
+  "$id": "tests/enum-conflict",
+  "type": "object",
+  "properties": {
+    "job":   { "type": "object", "properties": { "status": { "enum": ["Open", "Closed"] } } },
+    "task":  { "type": "object", "properties": { "status": { "enum": ["Open", "Done"] } } }
+  }
+}

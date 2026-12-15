@@ -1,0 +1,18 @@
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "game/scene-v1",
+  "description": "Scene graph",
+  "$defs": {
+    "vec3": { "type": "array", "items": { "type": "f32" }, "length": 3 },
+    "node": {
+      "type": "object",
+      "properties": {
+        "name":     { "type": "string", "max_length": 64, "required": true },
+        "position": { "$ref": "#/$defs/vec3", "required": true },
+        "mesh":     { "type": "string", "nullable": true },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/node" } }
+      }
+    }
+  },
+  "$ref": "#/$defs/node"
+}
