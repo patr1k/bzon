@@ -59,6 +59,10 @@ else()
     endif()
 endif()
 
+if(MINGW)   # C99 printf formats (%zu, %llu)
+    target_compile_definitions(bzon_options INTERFACE __USE_MINGW_ANSI_STDIO=1)
+endif()
+
 # Sanitizer flags on their own, for test programs that use other language settings.
 add_library(bzon_sanitize INTERFACE)
 if(BZON_SANITIZE AND NOT MSVC)

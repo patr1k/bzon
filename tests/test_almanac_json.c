@@ -502,8 +502,9 @@ static void test_invalid_arguments(void) {
     CHECK(d == NULL);
     bzon_almanac_desc_free(NULL, NULL);
     CHECK_EQ(bzon_almanac_load(NULL, 0, 0, NULL, NULL, NULL), BZON_E_ARG);
-    CHECK_EQ(bzon_almanac_load(NULL, 4, 0, NULL, &a, NULL), BZON_E_ARG);
     bzon_almanac_free(a);
+    CHECK_EQ(bzon_almanac_load(NULL, 4, 0, NULL, &a, NULL), BZON_E_ARG);
+    CHECK(a == NULL);
 }
 
 /* A C description with invalid UTF-8 is rejected, so to_json can always emit valid JSON. */

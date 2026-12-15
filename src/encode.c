@@ -61,9 +61,7 @@ typedef struct enc {
 /* Errors                                                                    */
 /* ------------------------------------------------------------------------ */
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 4, 5)))
-#endif
+BZON_PRINTF(4, 5)
 static bool fail(enc *c, const frame *f, bzon_status st, const char *fmt, ...) {
     if (c->status != BZON_OK) return false;
     c->status = st;
@@ -304,7 +302,7 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
         return true;
     }
     case BZON_F16: case BZON_F32: case BZON_F64: {
-        double d;
+        double d = 0;
         uint64_t bits;
         if (!get_double(c, f, t, v, &d) || !float_bits(c, f, t, d, &bits)) return false;
         p->a = t->size;
@@ -319,10 +317,10 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
         return true;
     case BZON_STRING:
     case BZON_BLOB: {
-        uint64_t len;
+        uint64_t len = 0;
         if (!get_bytes(c, f, t, v, &len)) return false;
         if ((t->flags & BZAL_F_COMPRESS) && c->value_z) {
-            const bzon_buffer *z;
+            const bzon_buffer *z = NULL;
             if (!compress_value(c, f, t, v, (size_t)len, &z)) return false;
             if (z->size) {   /* codec 0x01: uncompressed size (uW), then the stream */
                 /* The decoder counts the same total (decode.c): never write a container

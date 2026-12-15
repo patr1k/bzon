@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}, ${{ matrix.shared == 'ON' && 'shared' || 'static' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [Linux GCC, Linux Clang, macOS, Windows MSVC]
+        shared: ["OFF", "ON"]
+        include:
+          - { name: Linux GCC, os: ubuntu-latest, cc: gcc }
+          - { name: Linux Clang, os: ubuntu-latest, cc: clang }
+          - { name: macOS, os: macos-latest, cc: clang }
+          - name: Windows MSVC
+            os: windows-latest
+            cc: cl
+            args: -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+    defaults:
+      run:
+        shell: bash
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install zlib (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Install zlib (Windows)
+        if: runner.os == 'Windows'
+        run: vcpkg install zlib:x64-windows-static-md
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }} ${{ matrix.args }}
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install, and use the installed package
+        run: |
+          cmake --install build --config Release --prefix "$PWD/inst"
+          cmake -S tests/consumer -B build-consumer -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/inst" ${{ matrix.args }}
+          cmake --build build-consumer --config Release
+          ctest --test-dir build-consumer -C Release --output-on-failure
+
+  sanitizers:
+    name: Sanitizers, zlib ${{ matrix.zlib }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        zlib: ["ON", "OFF"]
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBZON_SANITIZE=ON -DBZON_WITH_ZLIB=${{ matrix.zlib }}
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure

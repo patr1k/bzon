@@ -58,9 +58,7 @@ typedef struct ctx {
 /* Errors and paths                                                          */
 /* ------------------------------------------------------------------------ */
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 3, 4)))
-#endif
+BZON_PRINTF(3, 4)
 static void fail(ctx *c, bzon_status status, const char *fmt, ...) {
     if (c->status != BZON_OK) return;   /* keep the first error */
     c->status = status;

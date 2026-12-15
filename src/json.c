@@ -81,6 +81,7 @@ static bool read_hex4(parser *ps, uint32_t *out) {
 }
 
 static bool sbuf_put(parser *ps, size_t *n, const void *data, size_t len) {
+    if (!len) return true;   /* sbuf may still be NULL */
     while (ps->scap - *n < len) {
         void *q = grow(ps, ps->sbuf, &ps->scap, 1, ps->p);
         if (!q) return false;
@@ -602,6 +603,11 @@ void bzj_error_position(bzon_error *err, const char *text, size_t len) {
     unsigned long line, col;
     bzj_line_col(text, len, (size_t)err->offset, &line, &col);
     char msg[sizeof err->message];
-    snprintf(msg, sizeof msg, "line %lu, column %lu: %s", line, col, err->message);
+    int n = snprintf(msg, sizeof msg, "line %lu, column %lu: ", line, col);
+    size_t at = n < 0 ? 0 : (size_t)n;   /* the prefix always fits */
+    size_t rest = strlen(err->message);
+    if (rest > sizeof msg - 1 - at) rest = sizeof msg - 1 - at;
+    memcpy(msg + at, err->message, rest);
+    memset(msg + at + rest, 0, sizeof msg - at - rest);
     memcpy(err->message, msg, sizeof msg);
 }

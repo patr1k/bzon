@@ -8,6 +8,15 @@
 
 #define bzon_memcpy memcpy
 
+/* Marks a printf-style function, so that compilers check its arguments. */
+#if defined(__MINGW32__)
+#  define BZON_PRINTF(fmt, args) __attribute__((format(gnu_printf, fmt, args)))
+#elif defined(__GNUC__) || defined(__clang__)
+#  define BZON_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#  define BZON_PRINTF(fmt, args)
+#endif
+
 /* Size of a container's header; the fingerprint is its last 4 bytes (SPEC §5.1). */
 #define BZON_HEADER_SIZE      10u
 #define BZON_HEADER_FINGERPRINT 6u
@@ -28,9 +37,7 @@ const bzon_allocator *bzon_default_allocator(void);
 const bzon_allocator *bzon_allocator_or_default(const bzon_allocator *alloc);
 
 /* Fill `err` (which may be NULL). `path` may be NULL. printf-style message. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 4, 5)))
-#endif
+BZON_PRINTF(4, 5)
 void bzon_set_error(bzon_error *err, bzon_status status, const char *path, const char *fmt, ...);
 
 /* ---- JSON pointer paths for error messages (RFC 6901) ------------------- */

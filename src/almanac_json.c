@@ -34,9 +34,7 @@ typedef struct conv {
     bzon_path   path;
 } conv;
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 3, 4)))
-#endif
+BZON_PRINTF(3, 4)
 static void cfail(conv *c, const json_val *at, const char *fmt, ...) {
     if (c->status != BZON_OK) return;
     c->status = BZON_E_ALMANAC;

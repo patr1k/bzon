@@ -966,8 +966,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    printf(g_markdown ? "libbzon %d.%d.%d" : "bzon_bench: libbzon %d.%d.%d",
-           BZON_VERSION_MAJOR, BZON_VERSION_MINOR, BZON_VERSION_PATCH);
+    printf(g_markdown ? "libbzon %s" : "bzon_bench: libbzon %s", bzon_version());
 #ifdef __VERSION__
     printf(", %s", __VERSION__);
 #endif

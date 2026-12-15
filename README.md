@@ -9,7 +9,7 @@ Files are also smaller than JSON, and whole-file zlib compression is optional. U
 
 Encoding and decoding require an **almanac**: a JSON-Schema-like description of the data. Key names, types and enum strings live in the almanac rather than in every file, which is where much of the size reduction comes from.
 
-> **Status:** the format is stable at version `0x01`. The C API may still change before 1.0.
+> **Status:** 1.0.0-rc1. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
 
 ## Example
 
@@ -77,7 +77,7 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 ## Documentation
 
 - **[docs/SPEC.md](docs/SPEC.md)**: the binary format and the almanac language. Normative.
-- **[docs/API.md](docs/API.md)**: the C API, tools (`bzonc`, `bzon`), build options and implementation milestones.
+- **[docs/API.md](docs/API.md)**: the C API, tools (`bzonc`, `bzon`), build options and the compatibility promise.
 - **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**: speed and size compared with JSON, and how to run the benchmarks.
 - **[samples/](samples/)**: sample JSON data with matching almanacs (`*.almanac.json`).
 
@@ -112,3 +112,7 @@ ctest --test-dir build
 ```
 
 Build options are listed in [docs/API.md](docs/API.md#build-and-layout).
+
+## License
+
+[MIT](LICENSE). Changes are listed in [CHANGELOG.md](CHANGELOG.md).

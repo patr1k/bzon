@@ -119,7 +119,7 @@ bzon_status bzr_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i,
     uint32_t node = i < t->count ? bzal_u32s(r->a, t->list)[i] : t->items;
     const bzal_node *n = bzal_node_at(r->a, node);
     if (ai->packed) {
-        uint64_t off;
+        uint64_t off = 0;
         packed_offset(r->a, t, i, &off);   /* cannot fail: i < n, which was checked */
         out->reader = r;
         out->schema = bzal_resolve(r->a, n);

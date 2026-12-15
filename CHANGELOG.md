@@ -1,0 +1,42 @@
+# Changelog
+
+Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver.org);
+[docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
+version in container headers is separate, and is noted here when it changes.
+
+## 1.0.0-rc1 (2026-12-15)
+
+First release candidate. The public API is frozen unless testing finds a problem.
+
+### Format
+
+- Format version `0x01`, the first stable version. Draft (`0x00`) files are rejected.
+- Container headers carry a 32-bit schema fingerprint (SPEC §4.8), so a file written with
+  a different revision of its almanac is rejected instead of misread.
+
+### Added
+
+- `bzon_version()` and `BZON_VERSION_PRERELEASE`.
+- `bzon_almanac_fingerprint()`, and a `PREFIX_FINGERPRINT` constant in generated headers.
+- `bzon_encode_opts.max_uncompressed_size`, and `--max-size` in the `bzon` tool.
+- Shared libraries: a versioned soname, DLL exports on Windows, and only the public
+  functions exported.
+- MIT license, and continuous integration on Linux, macOS and Windows.
+
+### Changed
+
+- The encoder fails rather than write a container that inflates past the decoder's
+  default limit (1 GiB).
+- `BZON_ALMANAC_LAYOUT_VERSION` is 2: regenerate `.bzal` files and generated headers.
+- The CMake package accepts any 1.x version at least as new as the one asked for.
+- The tools no longer translate line endings on stdin and stdout on Windows.
+
+### Fixed
+
+- `bzon_add_almanac` creates its output directory, which Makefile builds need.
+- The library no longer passes a `NULL` pointer to the allocator's `realloc`.
+- Messages for malformed containers could lack their reason, depending on the compiler
+  (GCC on x86-64, for example).
+- Empty JSON strings no longer do arithmetic on a `NULL` pointer.
+- Internal functions all have a `bz` prefix, so a static libbzon can't clash with names
+  such as `json_parse` in the program that links it.

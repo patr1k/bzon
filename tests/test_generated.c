@@ -144,6 +144,7 @@ static void shared(void) {
 }
 
 int main(void) {
+    version();
     employees();
     scene();
     bios();

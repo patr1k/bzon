@@ -601,6 +601,7 @@ static void usage(FILE *f) {
 
 int main(int argc, char **argv) {
     g_prog = "bzonc";
+    binary_stdio();
     const char *input = NULL, *output = NULL, *format = NULL, *depfile = NULL, *id_string = NULL;
     bool check = false, do_dump = false;
     gen_opts go = { 0 };

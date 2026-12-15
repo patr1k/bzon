@@ -15,8 +15,15 @@
 extern const char *g_prog;   /* program name for messages */
 
 #if defined(__GNUC__) || defined(__clang__)
+#ifdef __MINGW32__
+#define TOOL_PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
+#else
 #define TOOL_PRINTF(f, a) __attribute__((format(printf, f, a)))
+#endif
 #define TOOL_NORETURN __attribute__((noreturn))
+#elif defined(_MSC_VER)
+#define TOOL_PRINTF(f, a)
+#define TOOL_NORETURN __declspec(noreturn)
 #else
 #define TOOL_PRINTF(f, a)
 #define TOOL_NORETURN
@@ -36,6 +43,9 @@ void s_putn(str *s, const char *t, size_t n);
 void s_puts(str *s, const char *t);
 TOOL_PRINTF(2, 3) void s_printf(str *s, const char *fmt, ...);
 char *s_dup(const char *t);
+
+/* Call first in main: on Windows, stdin and stdout must not translate line endings. */
+void binary_stdio(void);
 
 /* Whole files; "-" is stdin or stdout. read_file dies with exit code 1 on failure. */
 char *read_file(const char *path, size_t *len);

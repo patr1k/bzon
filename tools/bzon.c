@@ -449,6 +449,7 @@ static int cmd_inspect(const args *a, const bzon_almanac *alm) {
 
 int main(int argc, char **argv) {
     g_prog = "bzon";
+    binary_stdio();
     if (argc < 2) { usage(stderr); return EXIT_USAGE; }
     args a;
     memset(&a, 0, sizeof a);

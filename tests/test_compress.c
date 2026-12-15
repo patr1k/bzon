@@ -129,6 +129,7 @@ static void test_handmade_value(void) {
     CHECK_EQ(bzon_decode_json(a, c, k, NULL, 0, &out, &e), BZON_E_FORMAT);
     CHECK_STR(e.message, "malformed container: inflated size does not match the declared size");
     CHECK_STR(e.path, "/s");
+    bzon_buffer_free(&out);
     c[len_at + 2 + 1 + 2 + 1] = 5;
     /* A corrupt stream (Adler-32 no longer matches). */
     c[k - 1] ^= 1;
@@ -238,6 +239,7 @@ static void test_value_compression(void) {
     bzon_buffer j3 = { 0 };
     CHECK_EQ(bzon_decode_json(a, z.data, z.size, NULL, 0, &j3, &e), BZON_OK);
     CHECK(j3.size == j1.size && memcmp(j3.data, j1.data, j1.size) == 0);
+    bzon_doc_free(d2);
     /* The limit counts every inflated value in a decode. */
     bzon_decode_opts lim = { sizeof big + 64, 0, false, false, false };
     CHECK_EQ(bzon_decode(a, z.data, z.size, &lim, NULL, &d2, &v2, &e), BZON_E_LIMIT);

@@ -22,9 +22,7 @@ typedef struct walker {
     uint64_t           inflated; /* bytes inflated so far, against max_uncompressed_size */
 } walker;
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 5, 6)))
-#endif
+BZON_PRINTF(5, 6)
 static bool wfail(walker *k, const bzon_frame *f, const bzon_cursor *c, bzon_status st,
                   const char *fmt, ...) {
     if (k->status != BZON_OK) return false;
@@ -43,10 +41,12 @@ static bool wfail(walker *k, const bzon_frame *f, const bzon_cursor *c, bzon_sta
     return false;
 }
 
+/* `why` is a pointer so that a call can be check(..., get(..., &why), &why): arguments are
+ * evaluated in any order, and *why is only read here, after get() has set it. */
 static bool check(walker *k, const bzon_frame *f, const bzon_cursor *c, bzon_status st,
-                  const char *why) {
+                  const char *const *why) {
     if (st == BZON_OK) return true;
-    if (st == BZON_E_FORMAT) return wfail(k, f, c, st, "malformed container: %s", why);
+    if (st == BZON_E_FORMAT) return wfail(k, f, c, st, "malformed container: %s", *why);
     return wfail(k, f, c, st, "%s", bzon_status_str(st));
 }
 
@@ -81,7 +81,7 @@ static bool walk_array(walker *k, const bzon_frame *f, const bzon_cursor *c, uns
                        bzon_value **out) {
     const char *why = "";
     rd_array ai;
-    if (!check(k, f, c, bzr_array_info(c, &ai, &why), why)) return false;
+    if (!check(k, f, c, bzr_array_info(c, &ai, &why), &why)) return false;
     bzon_value *arr = NULL;
     if (k->mode == WALK_TREE && !made(k, bzon_new_array(k->doc), &arr)) return false;
     if (k->mode == WALK_JSON) bzj_begin_array(k->jw);
@@ -89,7 +89,7 @@ static bool walk_array(walker *k, const bzon_frame *f, const bzon_cursor *c, uns
         bzon_frame ef = { f, NULL, (size_t)i };
         bzon_cursor e;
         bzon_value *v = NULL;
-        if (!check(k, &ef, c, bzr_array_elem(c, &ai, i, &e, &why), why) ||
+        if (!check(k, &ef, c, bzr_array_elem(c, &ai, i, &e, &why), &why) ||
             !walk(k, &ef, e, depth + 1, &v))
             return false;
         if (arr && bzon_array_push(arr, v) != BZON_OK) return made(k, NULL, out);
@@ -117,7 +117,7 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
         if (st != BZON_OK) {
             bzon_cursor here = *c;
             here.payload = c->payload + at;   /* point the error at the key block */
-            return check(k, f, &here, st, why);
+            return check(k, f, &here, st, &why);
         }
         if (done) break;
         const char *name = bzal_str(a, prop->name);
@@ -150,7 +150,7 @@ static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzo
     uint64_t n, usize;
     bool compressed;
     const char *why = "";
-    if (!check(k, f, c, bzr_bytes(c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), why))
+    if (!check(k, f, c, bzr_bytes(c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), &why))
         return false;
 
     uint8_t *tmp = NULL;          /* inflated bytes when not building a tree */
@@ -172,7 +172,7 @@ static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzo
         if (st != BZON_OK) {
             if (tmp) k->r->alloc.free(k->r->alloc.ctx, tmp, (size_t)usize + 1);
             if (st == BZON_E_ZLIB) return wfail(k, f, c, st, "zlib stream of a value is corrupt");
-            return check(k, f, c, st, why);
+            return check(k, f, c, st, &why);
         }
         p = dst;
         n = usize;

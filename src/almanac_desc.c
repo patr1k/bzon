@@ -28,9 +28,7 @@ typedef struct rd {
     uint8_t       *seen;          /* one bit per 8-byte slot: node already visited */
 } rd;
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((format(printf, 2, 3)))
-#endif
+BZON_PRINTF(2, 3)
 static void bad(rd *r, const char *fmt, ...) {
     if (r->status != BZON_OK) return;
     r->status = BZON_E_FORMAT;
