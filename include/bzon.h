@@ -231,6 +231,110 @@ unsigned bzon_almanac_key_count(const bzon_almanac *a);
 /* Almanac ID for a string $id: 32-bit FNV-1a over the bytes, folded to 16 bits. */
 uint16_t bzon_almanac_id_from_string(const char *s, size_t len);
 
+/* ------------------------------------------------------------------------ */
+/* Value tree                                                                */
+/* ------------------------------------------------------------------------ */
+
+/* A schema-agnostic, JSON-like document. Every value belongs to one bzon_doc, which
+ * owns its memory: values are freed together with the doc. */
+typedef struct bzon_doc   bzon_doc;
+typedef struct bzon_value bzon_value;
+
+typedef enum bzon_kind {
+    BZON_KIND_NULL, BZON_KIND_BOOL, BZON_KIND_INT, BZON_KIND_UINT, BZON_KIND_FLOAT,
+    BZON_KIND_STRING, BZON_KIND_BLOB, BZON_KIND_ARRAY, BZON_KIND_OBJECT
+} bzon_kind;
+
+/* NULL if the allocator is incomplete or the allocation fails. */
+bzon_doc *bzon_doc_new(const bzon_allocator *alloc);
+void      bzon_doc_free(bzon_doc *doc);   /* NULL is allowed */
+
+/* Constructors copy their input into the doc. On allocation failure they return NULL
+ * and mark the doc as failed; bzon_encode then returns BZON_E_NOMEM for any tree in
+ * that doc, so a builder can chain calls and check once at the end. */
+bzon_value *bzon_new_null  (bzon_doc *d);
+bzon_value *bzon_new_bool  (bzon_doc *d, bool v);
+bzon_value *bzon_new_int   (bzon_doc *d, int64_t v);
+bzon_value *bzon_new_uint  (bzon_doc *d, uint64_t v);
+bzon_value *bzon_new_float (bzon_doc *d, double v);
+bzon_value *bzon_new_string(bzon_doc *d, const char *s, size_t len);
+bzon_value *bzon_new_blob  (bzon_doc *d, const void *p, size_t len);
+bzon_value *bzon_new_array (bzon_doc *d);
+bzon_value *bzon_new_object(bzon_doc *d);
+
+/* Add a value to an array, or set an object member (replacing an existing member of the
+ * same name in its original position). Both values must belong to the same doc. A value
+ * may be added in several places, but must not contain itself.
+ * Errors: BZON_E_ARG (NULL, other doc, or v == container; BZON_E_NOMEM instead if the
+ * doc has failed), BZON_E_TYPE (container has the wrong kind), BZON_E_NOMEM. */
+bzon_status bzon_array_push(bzon_value *arr, bzon_value *v);
+bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v);
+
+/* Reading a tree. Accessors used on the wrong kind return 0, false or NULL. INT and
+ * UINT values can be read with either integer accessor when the value fits, and
+ * bzon_value_float accepts every numeric kind. */
+bzon_kind   bzon_value_kind  (const bzon_value *v);                         /* NULL -> NULL kind */
+bzon_value *bzon_object_get  (const bzon_value *obj, const char *key);      /* NULL if absent */
+bzon_value *bzon_array_get   (const bzon_value *arr, size_t i);             /* NULL if out of range */
+size_t      bzon_value_count (const bzon_value *v);                         /* array/object size */
+bool        bzon_object_entry(const bzon_value *obj, size_t i, const char **key, bzon_value **val);
+bool        bzon_value_bool  (const bzon_value *v);
+int64_t     bzon_value_int   (const bzon_value *v);
+uint64_t    bzon_value_uint  (const bzon_value *v);
+double      bzon_value_float (const bzon_value *v);
+const char *bzon_value_string(const bzon_value *v, size_t *len);   /* NUL-terminated */
+const void *bzon_value_blob  (const bzon_value *v, size_t *len);
+
+/* ------------------------------------------------------------------------ */
+/* Encoding (SPEC §5, §6)                                                    */
+/* ------------------------------------------------------------------------ */
+
+/* Default limit on nesting of arrays and objects, shared with the decoder. */
+#define BZON_DEFAULT_MAX_DEPTH 256u
+/* Largest accepted max_depth: deeper recursion could overflow a thread's stack. */
+#define BZON_MAX_DEPTH_LIMIT 4096u
+
+enum {
+    BZON_ENC_COMPRESS             = 1u << 0,  /* zlib-compress the data section (Z=1) */
+    BZON_ENC_IGNORE_UNKNOWN       = 1u << 1,  /* drop object keys the almanac doesn't have */
+    BZON_ENC_NO_CHECKSUM          = 1u << 2,  /* omit the CRC-32 trailer */
+    BZON_ENC_NO_VALUE_COMPRESSION = 1u << 3   /* store `compress` fields raw (tag 0x00) */
+};
+
+typedef struct bzon_encode_opts {
+    uint32_t flags;      /* BZON_ENC_* */
+    int      level;      /* zlib level 0-9, or -1 for the default */
+    uint32_t max_depth;  /* 0 = BZON_DEFAULT_MAX_DEPTH; at most BZON_MAX_DEPTH_LIMIT */
+} bzon_encode_opts;      /* NULL = defaults: uncompressed, with checksum */
+
+/* Encode the tree `root` as a container for almanac `a` and append it to `out`.
+ * The offset width W is the smallest that fits (SPEC §5.2). On failure `out` keeps its
+ * size, and err->path is a JSON pointer to the failing value in the tree.
+ * Errors: BZON_E_TYPE (value doesn't match the schema: wrong kind, unknown or missing
+ * key, unknown enum value, wrong length, invalid UTF-8 or base64), BZON_E_RANGE (number
+ * doesn't fit), BZON_E_LIMIT (too deep or too large), BZON_E_UNSUPPORTED
+ * (BZON_ENC_COMPRESS: not available yet), BZON_E_NOMEM, BZON_E_ARG. */
+bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
+                        const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+
+/* ------------------------------------------------------------------------ */
+/* JSON bridge                                                               */
+/* ------------------------------------------------------------------------ */
+
+/* Parse JSON text into a tree in `doc`. Integers that fit int64 become INT, larger ones
+ * UINT, and every other number FLOAT. A repeated object key replaces the earlier value.
+ * Errors: BZON_E_JSON, BZON_E_LIMIT (nesting deeper than 1024), BZON_E_RANGE (number
+ * beyond double), BZON_E_NOMEM; err->offset is the byte offset and the message starts
+ * with "line L, column C: ". */
+bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc,
+                            bzon_value **out, bzon_error *err);
+
+/* JSON text -> container: bzon_json_parse then bzon_encode, using out's allocator.
+ * Encoding errors also get err->offset and a "line L, column C: " prefix that point at
+ * the failing value in the JSON text. */
+bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len,
+                             const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+
 #ifdef __cplusplus
 }
 #endif

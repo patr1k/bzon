@@ -215,7 +215,7 @@ This is the main reading API. Opening a stored (uncompressed) container is O(1) 
 ```c
 typedef struct bzon_decode_opts {
     uint64_t max_uncompressed_size;  /* default 1 GiB; protects against zip bombs */
-    uint32_t max_depth;              /* default 256; bounds recursion on recursive almanacs */
+    uint32_t max_depth;              /* default 256, at most 4096; bounds recursion on recursive almanacs */
     bool     verify_checksum;        /* check the CRC-32 trailer at open, if present (reads the whole file) */
     bool     validate;               /* full structural validation at open (SPEC §10); implies verify_checksum */
     bool     validate_utf8;          /* also check strings are valid UTF-8 (implies validate) */
@@ -337,10 +337,14 @@ bzon_value *bzon_new_blob  (bzon_doc *d, const void *p, size_t len);
 bzon_value *bzon_new_array (bzon_doc *d);
 bzon_value *bzon_new_object(bzon_doc *d);
 
+/* Both values must belong to the same doc. A value may be added in several places,
+ * but must not contain itself (the encoder's depth limit stops such a cycle). */
 bzon_status bzon_array_push(bzon_value *arr, bzon_value *v);
-bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v); /* replaces existing */
+bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v); /* replaces existing, in place */
 
-/* Reading a tree */
+/* Reading a tree. Accessors used on the wrong kind return 0, false or NULL. INT and UINT
+ * can be read with either integer accessor when the value fits; bzon_value_float reads
+ * every numeric kind. */
 bzon_kind   bzon_value_kind  (const bzon_value *v);
 bzon_value *bzon_object_get  (const bzon_value *obj, const char *key);   /* NULL if absent */
 bzon_value *bzon_array_get   (const bzon_value *arr, size_t i);
@@ -358,14 +362,18 @@ const void *bzon_value_blob  (const bzon_value *v, size_t *len);
 
 | Almanac type | Accepted tree kinds | Notes |
 |---|---|---|
-| integers | INT, UINT | range-checked → `BZON_E_RANGE` |
+| integers | INT, UINT, or FLOAT with an integral value (`3.0`, `1e3`) | range-checked → `BZON_E_RANGE`; other floats → `BZON_E_TYPE` |
 | floats | FLOAT, INT, UINT | `f16`/`f32`: finite input that overflows to ±inf → `BZON_E_RANGE` |
 | bool | BOOL | |
 | enum | STRING | must match a listed value → `BZON_E_TYPE` |
-| string | STRING | |
-| blob | BLOB, or STRING holding **base64** | base64 is how blobs travel through JSON |
+| string | STRING | must be valid UTF-8 → `BZON_E_TYPE`; with `length`, exactly that many bytes |
+| blob | BLOB, or STRING holding **base64** | base64 is how blobs travel through JSON: standard alphabet, padded, no whitespace |
 | array / object | ARRAY / OBJECT | object keys must exist in the almanac (unless `BZON_ENC_IGNORE_UNKNOWN`) |
 | nullable anything | NULL also accepted | |
+
+Other encoding errors are `BZON_E_TYPE` too: a missing `required` property, an unknown key, or an array with the wrong number of elements. `err->path` is a JSON pointer to the failing value in the tree (for example `/employee/projects/0/tasks/1/status`). `bzon_encode_json` also sets `err->offset` to the value's position in the JSON text and starts the message with `line L, column C: `.
+
+`bzon_json_parse` makes INT for integers that fit `int64_t`, UINT for larger ones up to `UINT64_MAX`, and FLOAT for every other number. A repeated object key replaces the earlier value.
 
 Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums.
 
@@ -382,6 +390,7 @@ enum {
 typedef struct bzon_encode_opts {
     uint32_t flags;
     int      level;      /* zlib level 0-9, -1 = default */
+    uint32_t max_depth;  /* nesting of arrays and objects; 0 = 256, at most 4096 */
 } bzon_encode_opts;      /* NULL = defaults (no compression) */
 
 /* Values of `compress` fields are deflated first (and kept raw if that doesn't

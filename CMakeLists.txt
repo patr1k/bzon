@@ -45,9 +45,11 @@ add_library(bzon
     src/almanac_bin.c
     src/almanac_desc.c
     src/almanac_json.c
+    src/encode.c
     src/json.c
     src/status.c
-    src/util.c)
+    src/util.c
+    src/value.c)
 add_library(bzon::bzon ALIAS bzon)
 target_include_directories(bzon
     PUBLIC  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

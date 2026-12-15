@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include <float.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -283,4 +285,135 @@ void bzon_arena_free(bzon_arena *ar) {
         c = next;
     }
     ar->head = NULL;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Floating-point narrowing                                                  */
+/* ------------------------------------------------------------------------ */
+
+bool bzon_f64_to_f32(double x, float *out) {
+    /* Converting an out-of-range double is undefined in C, so handle it here. The
+     * largest float is (2 - 2^-23) * 2^127; anything from halfway to the next power
+     * of two, (2 - 2^-24) * 2^127, rounds to infinity (ties go to the even infinity). */
+    const double max = 0x1.fffffep127, inf_at = 0x1.ffffffp127;
+    double ax = x < 0 ? -x : x;
+    if (ax != ax || ax <= max) { *out = (float)x; return true; }
+    if (ax == (double)INFINITY) { *out = (float)x; return true; }
+    if (ax >= inf_at) return false;
+    *out = x < 0 ? -FLT_MAX : FLT_MAX;
+    return true;
+}
+
+bool bzon_f64_to_f16(double x, uint16_t *out) {
+    uint64_t b;
+    memcpy(&b, &x, sizeof b);
+    uint16_t sign = (uint16_t)((b >> 48) & 0x8000u);
+    unsigned exp = (unsigned)((b >> 52) & 0x7FFu);
+    uint64_t man = b & ((UINT64_C(1) << 52) - 1);
+
+    if (exp == 0x7FF) {                       /* infinity or NaN (kept quiet) */
+        *out = (uint16_t)(sign | 0x7C00u | (man ? 0x0200u | (uint16_t)(man >> 42) : 0u));
+        return true;
+    }
+    if (exp == 0) { *out = sign; return true; }   /* zero or far below the half range */
+
+    int e = (int)exp - 1023;                  /* value = 1.man * 2^e */
+    if (e > 15) return false;
+    uint64_t full = (UINT64_C(1) << 52) | man;
+    unsigned shift = e >= -14 ? 42u : 42u + (unsigned)(-14 - e);
+    if (shift >= 64) { *out = sign; return true; }
+
+    uint64_t q = full >> shift, rem = full & ((UINT64_C(1) << shift) - 1);
+    uint64_t halfway = UINT64_C(1) << (shift - 1);
+    uint32_t h = e >= -14 ? ((uint32_t)(e + 15) << 10) | (uint32_t)(q & 0x3FFu) : (uint32_t)q;
+    if (rem > halfway || (rem == halfway && (q & 1))) h++;   /* carries into the exponent */
+    if (h >= 0x7C00u) return false;
+    *out = (uint16_t)(sign | h);
+    return true;
+}
+
+/* 2^k for -1022 <= k <= 1023, without libm. */
+static double pow2(int k) {
+    uint64_t b = (uint64_t)(k + 1023) << 52;
+    double d;
+    memcpy(&d, &b, sizeof d);
+    return d;
+}
+
+double bzon_f16_to_f64(uint16_t h) {
+    double sign = (h & 0x8000u) ? -1.0 : 1.0;
+    unsigned exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu;
+    if (exp == 0x1F) return man ? (double)NAN : sign * (double)INFINITY;
+    if (exp == 0) return sign * (double)man * pow2(-24);
+    return sign * (double)(man | 0x400u) * pow2((int)exp - 25);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Base64                                                                    */
+/* ------------------------------------------------------------------------ */
+
+static const char b64_chars[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+size_t bzon_base64_encoded_len(size_t len) {
+    size_t groups = len / 3 + (len % 3 != 0);
+    return groups > SIZE_MAX / 4 ? SIZE_MAX : groups * 4;
+}
+
+void bzon_base64_encode(const void *data, size_t len, char *out) {
+    const uint8_t *p = (const uint8_t *)data;
+    for (; len >= 3; len -= 3, p += 3, out += 4) {
+        uint32_t v = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+        out[0] = b64_chars[v >> 18];
+        out[1] = b64_chars[(v >> 12) & 63];
+        out[2] = b64_chars[(v >> 6) & 63];
+        out[3] = b64_chars[v & 63];
+    }
+    if (len) {
+        uint32_t v = (uint32_t)p[0] << 16 | (len > 1 ? (uint32_t)p[1] << 8 : 0u);
+        out[0] = b64_chars[v >> 18];
+        out[1] = b64_chars[(v >> 12) & 63];
+        out[2] = len > 1 ? b64_chars[(v >> 6) & 63] : '=';
+        out[3] = '=';
+    }
+}
+
+/* Value of a base64 character, or -1. */
+static int b64_val(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+bool bzon_base64_decoded_len(const char *s, size_t len, size_t *out) {
+    if (len % 4) return false;
+    size_t pad = 0;
+    if (len && s[len - 1] == '=') pad = s[len - 2] == '=' ? 2 : 1;
+    for (size_t i = 0; i < len - pad; i++)
+        if (b64_val((unsigned char)s[i]) < 0) return false;
+    if (pad) {
+        /* The bits of the last data character that fall outside the output must be 0. */
+        int last = b64_val((unsigned char)s[len - pad - 1]);
+        if (last & (pad == 2 ? 0x0F : 0x03)) return false;
+    }
+    *out = len / 4 * 3 - pad;
+    return true;
+}
+
+void bzon_base64_decode(const char *s, size_t len, uint8_t *out) {
+    size_t pad = len && s[len - 1] == '=' ? (s[len - 2] == '=' ? 2 : 1) : 0;
+    for (size_t i = 0; i < len; i += 4) {
+        uint32_t v = 0;
+        for (size_t k = 0; k < 4; k++) {
+            int d = s[i + k] == '=' ? 0 : b64_val((unsigned char)s[i + k]);
+            v = v << 6 | (uint32_t)d;
+        }
+        size_t n = i + 4 == len ? 3 - pad : 3;
+        *out++ = (uint8_t)(v >> 16);
+        if (n > 1) *out++ = (uint8_t)(v >> 8);
+        if (n > 2) *out++ = (uint8_t)v;
+    }
 }

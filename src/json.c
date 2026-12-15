@@ -577,3 +577,12 @@ void json_null(json_writer *w) {
 void json_finish(json_writer *w) {
     if (w->pretty) put(w, "\n", 1);
 }
+
+void json_error_position(bzon_error *err, const char *text, size_t len) {
+    if (!err) return;
+    unsigned long line, col;
+    json_line_col(text, len, (size_t)err->offset, &line, &col);
+    char msg[sizeof err->message];
+    snprintf(msg, sizeof msg, "line %lu, column %lu: %s", line, col, err->message);
+    memcpy(err->message, msg, sizeof msg);
+}

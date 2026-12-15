@@ -367,16 +367,6 @@ static void conv_almanac(conv *c, const json_val *root, bzon_almanac_desc *d) {
     if (c->status == BZON_OK) d->root = conv_schema(c, root, true, NULL);
 }
 
-/* Prefix the error message with the line and column of err->offset. */
-static void add_position(bzon_error *err, const char *text, size_t len) {
-    if (!err) return;
-    unsigned long line, col;
-    json_line_col(text, len, (size_t)err->offset, &line, &col);
-    char msg[sizeof err->message];
-    snprintf(msg, sizeof msg, "line %lu, column %lu: %s", line, col, err->message);
-    memcpy(err->message, msg, sizeof msg);
-}
-
 bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
                                    bzon_almanac **out, bzon_error *err) {
     if (err) memset(err, 0, sizeof *err);
@@ -417,7 +407,7 @@ bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allo
             err->offset = at ? at->offset : 0;
         }
     }
-    if (st != BZON_OK && st != BZON_E_NOMEM) add_position(err, json, len);
+    if (st != BZON_OK && st != BZON_E_NOMEM) json_error_position(err, json, len);
     bzon_arena_free(&c.ar);
     json_doc_free(&doc);
     return st;

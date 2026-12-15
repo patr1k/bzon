@@ -67,6 +67,9 @@ const json_val *json_pointer(const json_val *root, const char *ptr, bool *comple
 /* Line and column (both 1-based, column in bytes) of a byte offset. */
 void json_line_col(const char *text, size_t len, size_t offset, unsigned long *line, unsigned long *col);
 
+/* Prefix err->message with "line L, column C: " for err->offset. `err` may be NULL. */
+void json_error_position(bzon_error *err, const char *text, size_t len);
+
 /* ---- Writer ------------------------------------------------------------- */
 
 #define JSON_WRITER_MAX_DEPTH 1024u

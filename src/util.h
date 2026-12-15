@@ -52,6 +52,33 @@ bool bzon_buf_append(bzon_buffer *b, const void *data, size_t len);
 bool bzon_buf_putc(bzon_buffer *b, char c);
 bool bzon_buf_puts(bzon_buffer *b, const char *s);
 
+/* ---- Numbers and encodings ---------------------------------------------- */
+
+/* Store the low `n` bytes of `v` little-endian at `p` (n <= 8). */
+static inline void bzon_put_le(uint8_t *p, uint64_t v, unsigned n) {
+    for (unsigned i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static inline uint64_t bzon_get_le(const uint8_t *p, unsigned n) {
+    uint64_t v = 0;
+    for (unsigned i = n; i-- > 0;) v = (v << 8) | p[i];
+    return v;
+}
+
+/* IEEE 754 narrowing with round-to-nearest, ties-to-even. NaN and infinities are
+ * kept. Return false if a finite input rounds to infinity. */
+bool bzon_f64_to_f32(double x, float *out);
+bool bzon_f64_to_f16(double x, uint16_t *out);
+double bzon_f16_to_f64(uint16_t h);
+
+/* Standard base64 (RFC 4648 section 4, with padding). Decoding is strict: no
+ * whitespace, padding required, and unused bits of the last character must be zero,
+ * so every blob has exactly one encoding. */
+size_t bzon_base64_encoded_len(size_t len);         /* SIZE_MAX on overflow */
+void   bzon_base64_encode(const void *data, size_t len, char *out);   /* no NUL added */
+bool   bzon_base64_decoded_len(const char *s, size_t len, size_t *out);
+void   bzon_base64_decode(const char *s, size_t len, uint8_t *out);  /* input must be valid */
+
 /* ---- Arena: many small allocations, freed together ----------------------- */
 
 typedef struct bzon_arena_chunk bzon_arena_chunk;
