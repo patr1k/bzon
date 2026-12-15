@@ -75,13 +75,27 @@ const char *bzon_status_str(bzon_status s);
 /* ------------------------------------------------------------------------ */
 
 /* Custom allocator. Pass NULL wherever an allocator is accepted to use
- * malloc/realloc/free. If an allocator is given, all three functions must be set. */
+ * malloc/realloc/free. If an allocator is given, all three functions must be set, and
+ * returned memory must be aligned for any fundamental type (at least 8 bytes). */
 typedef struct bzon_allocator {
     void *(*alloc)  (void *ctx, size_t size);
     void *(*realloc)(void *ctx, void *ptr, size_t old_size, size_t new_size);
     void  (*free)   (void *ctx, void *ptr, size_t size);
     void   *ctx;
 } bzon_allocator;
+
+/* Growable output buffer. Zero-initialise it, optionally setting .alloc before first
+ * use. Functions that write to a buffer append to it; on failure they leave its size
+ * as it was. Release the memory with bzon_buffer_free. */
+typedef struct bzon_buffer {
+    uint8_t              *data;
+    size_t                size;
+    size_t                capacity;
+    const bzon_allocator *alloc;      /* NULL = malloc/realloc/free */
+} bzon_buffer;
+
+/* Free the buffer's memory and reset it to empty (keeping .alloc). NULL is allowed. */
+void bzon_buffer_free(bzon_buffer *buf);
 
 /* ------------------------------------------------------------------------ */
 /* Almanac description (SPEC §4)                                             */
@@ -145,7 +159,7 @@ typedef struct bzon_def {
 typedef struct bzon_almanac_desc {
     const char        *id_string;    /* if non-NULL, ID = FNV-1a fold of this (SPEC §4.6)... */
     uint16_t           id;           /* ...otherwise this literal ID is used */
-    const char        *description;
+    const char        *description;  /* same field as root->description: set either (or both, equal) */
     const bzon_schema *root;
     const bzon_def    *defs;
     size_t             def_count;
@@ -164,6 +178,43 @@ typedef struct bzon_almanac bzon_almanac;   /* opaque, immutable once compiled *
  * `path` is a JSON pointer into the equivalent JSON almanac, e.g. "/properties/dob". */
 bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_allocator *alloc,
                                  bzon_almanac **out, bzon_error *err);
+
+/* Parse the JSON form of an almanac (SPEC §4) and compile it. Property order is kept.
+ * On failure, err->path is a JSON pointer into the document and err->offset the byte
+ * offset of the offending value (or of the syntax error). */
+bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
+                                   bzon_almanac **out, bzon_error *err);
+
+/* Write the almanac in its JSON form, appended to `out`. Compiling the result gives a
+ * byte-identical almanac. Keyword order is canonical, so the text may differ from the
+ * original document. */
+bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer *out);
+
+/* Rebuild a pointer-based description from a compiled almanac. It does not depend on
+ * `a`; free it with bzon_almanac_desc_free. Compiling the result gives a byte-identical
+ * almanac. The root's description is returned in desc->description. */
+bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *alloc,
+                                 bzon_almanac_desc **out);
+void bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
+
+/* Binary almanac files (.bzal): a 32-byte header plus the compiled block exactly as it
+ * sits in memory. A cache for one byte order and BZON_ALMANAC_LAYOUT_VERSION, not an
+ * interchange format: on a mismatch, load fails with BZON_E_UNSUPPORTED. */
+enum {
+    /* Use `data` directly instead of copying it. It must stay valid and unmodified for
+     * the almanac's lifetime and be 8-byte aligned. */
+    BZON_ALM_LOAD_IN_PLACE = 1u << 0,
+    /* Skip the CRC and the structural check. Only for data you produced yourself. */
+    BZON_ALM_LOAD_TRUSTED  = 1u << 1
+};
+
+/* Append the .bzal form of `a` to `out`. */
+bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out);
+
+/* Load a .bzal file. Unless BZON_ALM_LOAD_TRUSTED is given, the CRC is checked and the
+ * block must be exactly what the compiler would produce, so untrusted files are safe. */
+bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
+                              const bzon_allocator *alloc, bzon_almanac **out, bzon_error *err);
 
 /* Free a compiled almanac. NULL is allowed. */
 void bzon_almanac_free(bzon_almanac *a);

@@ -43,7 +43,7 @@ enum {
     BZAL_F_PACKED       = 1u << 5   /* array: every element schema is fixed-size (SPEC §6.5) */
 };
 
-/* One schema node. 64 bytes, 8-byte aligned. */
+/* One schema node. 56 bytes, 8-byte aligned. */
 typedef struct bzal_node {
     uint8_t  type;            /* bzon_type as declared; BZON_REF for references */
     uint8_t  flags;           /* BZAL_F_* */
@@ -81,6 +81,13 @@ typedef struct bzal_key {
     uint32_t object;          /* node offset of the object that declares the property */
     uint32_t prop;            /* offset of its bzal_prop */
 } bzal_key;
+
+/* The layout must be identical on every platform with the same byte order. */
+_Static_assert(sizeof(bzal_block) == 48, "bzal_block layout");
+_Static_assert(sizeof(bzal_node) == 56, "bzal_node layout");
+_Static_assert(sizeof(bzal_prop) == 12, "bzal_prop layout");
+_Static_assert(sizeof(bzal_def) == 8, "bzal_def layout");
+_Static_assert(sizeof(bzal_key) == 8, "bzal_key layout");
 
 /* Strings are stored as: uint32_t length, bytes, NUL. A string offset points at the
  * bytes, so it can be used directly as a C string. */
@@ -154,5 +161,11 @@ long bzal_find_enum(const bzon_almanac *a, const bzal_node *en, const char *name
 
 /* Look up a $defs entry by name. Returns its node, or NULL. */
 const bzal_node *bzal_find_def(const bzon_almanac *a, const char *name, size_t len);
+
+/* Rebuild a description from a block that may be untrusted: every read is
+ * bounds-checked. Errors are BZON_E_FORMAT or BZON_E_NOMEM. Free with
+ * bzon_almanac_desc_free. (almanac_desc.c) */
+bzon_status bzal_block_to_desc(const uint8_t *block, size_t size, const bzon_allocator *al,
+                               bzon_almanac_desc **out, bzon_error *err);
 
 #endif /* BZON_ALMANAC_INTERNAL_H */

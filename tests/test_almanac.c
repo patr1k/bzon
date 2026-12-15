@@ -2,8 +2,6 @@
 #include "almanac.h"
 #include "test.h"
 
-#include <stdlib.h>
-
 /* ------------------------------------------------------------------------ */
 /* Helpers                                                                   */
 /* ------------------------------------------------------------------------ */
@@ -459,12 +457,12 @@ static void test_invalid_descriptions(void) {
     static const bzon_property outer_props[] = { { "a/b~c", &dup_obj, false } };
     static const bzon_schema outer = { .type = BZON_OBJECT, .properties = outer_props, .property_count = 1 };
     static const bzon_almanac_desc d1 = { .root = &outer };
-    CHECK(expect_fail(&d1, BZON_E_ALMANAC, "/properties/a~1b~0c", "duplicate property name \"x\""));
+    CHECK(expect_fail(&d1, BZON_E_ALMANAC, "/properties/a~1b~0c/properties/x", "duplicate property name \"x\""));
 
     static const char *const dup_vals[] = { "A", "B", "A" };
     static const bzon_schema dup_enum = { .type = BZON_ENUM, .enum_values = dup_vals, .enum_count = 3 };
     static const bzon_almanac_desc d2 = { .root = &dup_enum };
-    CHECK(expect_fail(&d2, BZON_E_ALMANAC, "", "duplicate enum value \"A\""));
+    CHECK(expect_fail(&d2, BZON_E_ALMANAC, "/enum/2", "duplicate enum value \"A\""));
 
     static const bzon_schema empty_enum = { .type = BZON_ENUM };
     static const bzon_almanac_desc d3 = { .root = &empty_enum };
@@ -552,33 +550,6 @@ static void test_invalid_arguments(void) {
 /* ------------------------------------------------------------------------ */
 /* Custom allocator and out-of-memory at every allocation                    */
 /* ------------------------------------------------------------------------ */
-
-typedef struct counting {
-    long live;          /* outstanding bytes */
-    long calls;         /* alloc/realloc calls so far */
-    long fail_at;       /* fail the call with this index (-1 = never) */
-} counting;
-
-static void *c_alloc(void *ctx, size_t size) {
-    counting *c = (counting *)ctx;
-    if (c->calls++ == c->fail_at) return NULL;
-    c->live += (long)size;
-    return malloc(size);
-}
-
-static void *c_realloc(void *ctx, void *p, size_t old_size, size_t new_size) {
-    counting *c = (counting *)ctx;
-    if (c->calls++ == c->fail_at) return NULL;
-    void *q = realloc(p, new_size);
-    if (q) c->live += (long)new_size - (long)old_size;
-    return q;
-}
-
-static void c_free(void *ctx, void *p, size_t size) {
-    counting *c = (counting *)ctx;
-    c->live -= (long)size;
-    free(p);
-}
 
 static void test_out_of_memory_everywhere(void) {
     const bzon_almanac_desc *descs[] = { &ex1, &ex2, &ex3 };

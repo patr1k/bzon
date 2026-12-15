@@ -3,6 +3,7 @@
 #define BZON_TEST_H
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int test_failures_ = 0;
@@ -44,5 +45,34 @@ static int test_current_failed_ = 0;
     } while (0)
 
 #define TEST_EXIT() (test_failures_ ? (printf("%d test(s) failed\n", test_failures_), 1) : 0)
+
+/* Counting allocator: tracks outstanding bytes and can fail the n-th allocation, for
+ * out-of-memory tests. Use with { c_alloc, c_realloc, c_free, &counting }. */
+typedef struct counting {
+    long live;          /* outstanding bytes */
+    long calls;         /* alloc/realloc calls so far */
+    long fail_at;       /* fail the call with this index (-1 = never) */
+} counting;
+
+static inline void *c_alloc(void *ctx, size_t size) {
+    counting *c = (counting *)ctx;
+    if (c->calls++ == c->fail_at) return NULL;
+    c->live += (long)size;
+    return malloc(size);
+}
+
+static inline void *c_realloc(void *ctx, void *p, size_t old_size, size_t new_size) {
+    counting *c = (counting *)ctx;
+    if (c->calls++ == c->fail_at) return NULL;
+    void *q = realloc(p, new_size);
+    if (q) c->live += (long)new_size - (long)old_size;
+    return q;
+}
+
+static inline void c_free(void *ctx, void *p, size_t size) {
+    counting *c = (counting *)ctx;
+    c->live -= (long)size;
+    free(p);
+}
 
 #endif /* BZON_TEST_H */

@@ -63,7 +63,8 @@ typedef struct bzon_allocator {
     void   *ctx;
 } bzon_allocator;
 
-/* Growable output buffer. Zero-initialise, or set .alloc before first use. */
+/* Growable output buffer. Zero-initialise, or set .alloc before first use.
+ * Functions that write to a buffer append to it, and leave its size unchanged on failure. */
 typedef struct bzon_buffer {
     uint8_t              *data;
     size_t                size;
@@ -139,11 +140,14 @@ typedef struct bzon_almanac bzon_almanac;   /* opaque, immutable once compiled *
 bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_allocator *alloc,
                                  bzon_almanac **out, bzon_error *err);
 
-/* Parse the JSON form (SPEC §4) and compile it. Preserves property order. */
+/* Parse the JSON form (SPEC §4) and compile it. Preserves property order.
+ * On failure err->path is a JSON pointer into the document, err->offset the byte offset
+ * of the offending value, and the message starts with "line L, column C: ". */
 bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
                                    bzon_almanac **out, bzon_error *err);
 
-/* Serialise back to the JSON form. */
+/* Serialise back to the JSON form, in canonical keyword order. Compiling the output gives
+ * a byte-identical almanac. */
 bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer *out);
 
 /* Rebuild a pointer-based description from a compiled almanac (allocated; free with
@@ -199,8 +203,9 @@ bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
 ```
 
 - **Portability.** A `.bzal` file is a cache of the compiled form for one byte order and one library layout version. It is not an interchange format. On a mismatch, `bzon_almanac_load` fails with `BZON_E_UNSUPPORTED`. The caller should then fall back to the JSON almanac, and can rebuild the `.bzal` from it. The JSON form (SPEC §4) is still the portable, canonical almanac. Binary almanacs are a library feature, not part of the BZON format.
-- **Safety.** Unless `BZON_ALM_LOAD_TRUSTED` is set, loading checks the CRC and walks the block: every offset in bounds, every string terminated, no out-of-range ids, no unresolved references. So untrusted `.bzal` files are safe to load. The check is linear in the block size and much cheaper than compiling.
+- **Safety.** Unless `BZON_ALM_LOAD_TRUSTED` is set, loading checks the CRC, then rebuilds the description from the block with bounds-checked reads (every offset in range, every string terminated, every node reached exactly once), compiles that description again and requires the result to be **byte-identical** to the block. So a loaded block is always one the compiler could have produced, and untrusted `.bzal` files are safe to load. This costs about as much as compiling from C structs: still much cheaper than parsing JSON, but `BZON_ALM_LOAD_TRUSTED` skips it for files you built yourself.
 - **Lossless.** Descriptions and property order are kept, so `save` → `load` → `bzon_almanac_to_json` gives the same almanac back.
+- **One description for the root.** The almanac's `description` and the root schema's `description` are the same field (in JSON both are the top-level `"description"`). A C description may set either one, or both if they are equal.
 - **Embedding.** `bzonc` (see [Tools](#tools)) can emit the block as a C header, so the almanac is compiled into the game. Loading it in place costs no parsing and no copy, only the allocation of a small handle.
 
 ## Cursor API (lazy reading)

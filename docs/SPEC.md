@@ -74,13 +74,13 @@ The top level of an almanac document is a schema node (§4.2) plus these fields:
 | `$schema`     | no       | `"https://patr1k.github.io/bzon/almanac/v0/schema.json"`. Informational only. |
 | `$id`         | **yes**  | Almanac ID. Either an integer 0–65535 or a string (§4.6). |
 | `$defs`       | no       | Object mapping names to schema nodes, for reuse and recursion (§4.4). |
-| `description` | no       | Free text. Allowed on any node and ignored by the codec. |
+| `description` | no       | Free text. Allowed on any node and ignored by the codec. At the top level it describes both the almanac and its root schema. |
 
 ### 4.2 Schema node keywords
 
 | Keyword       | Applies to                  | Meaning |
 |---------------|-----------------------------|---------|
-| `type`        | all                         | One of the type names in §3. May be omitted when `enum` or `$ref` is present. |
+| `type`        | all                         | One of the type names in §3. Omitted when `$ref` is present. With `enum` it may be omitted or be `"enum"`. |
 | `enum`        | enum                        | Array of 1–65536 **unique strings**. Its presence makes the node an enum. |
 | `nullable`    | all                         | `true` permits `null`. Default `false`. |
 | `required`    | object properties           | `true` means the property MUST be present. Default `false`. Ignored elsewhere. |
@@ -98,7 +98,9 @@ Rules:
 - An `array` node MUST have `items`, `prefixItems`, or both. If `prefixItems` is given and `items` is omitted, `items` defaults to `false`.
 - When `items` is `false`, the array has **exactly** `len(prefixItems)` elements.
 - When `length` is given on an array with `prefixItems`, `length` MUST be ≥ `len(prefixItems)`. If `items` is `false`, `length` MUST equal `len(prefixItems)`.
-- Property names are UTF-8 strings and MUST be unique within an object.
+- Property names are UTF-8 strings and MUST be unique within an object. Enum values and `$defs` names MUST be unique too.
+- Every keyword may appear at most once in a node. `$id` and `$defs` are allowed only at the top level.
+- Strings in an almanac (names, enum values, descriptions, `$id`) MUST NOT contain U+0000.
 - `max_length`, if given, MUST be ≥ `length`.
 
 ### 4.3 Fixed-size schemas

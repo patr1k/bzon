@@ -1,0 +1,76 @@
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "samples/employees",
+  "description": "Employee records (samples/employees.json)",
+  "$defs": {
+    "date": { "description": "YYYY-MM-DD", "type": "string", "length": 10 }
+  },
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "employee": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "id":       { "type": "string", "max_length": 16, "required": true },
+          "name":     { "type": "string", "max_length": 64, "required": true },
+          "position": { "type": "string", "max_length": 64, "required": true },
+          "department": {
+            "type": "object",
+            "required": true,
+            "properties": {
+              "id":   { "type": "string", "max_length": 16, "required": true },
+              "name": { "type": "string", "max_length": 64, "required": true },
+              "manager": {
+                "type": "object",
+                "properties": {
+                  "id":   { "type": "string", "max_length": 16, "required": true },
+                  "name": { "type": "string", "max_length": 64, "required": true },
+                  "contact": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string", "max_length": 254 },
+                      "phone": { "type": "string", "max_length": 32 }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId":   { "type": "string", "max_length": 16, "required": true },
+                "projectName": { "type": "string", "max_length": 128, "required": true },
+                "startDate":   { "$ref": "#/$defs/date" },
+                "tasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "taskId": { "type": "string", "max_length": 16, "required": true },
+                      "title":  { "type": "string", "max_length": 128, "required": true },
+                      "status": { "enum": ["Pending", "In Progress", "Completed"], "required": true },
+                      "details": {
+                        "type": "object",
+                        "properties": {
+                          "hoursSpent":         { "type": "u16" },
+                          "technologiesUsed":   { "type": "array", "items": { "type": "string", "max_length": 32 } },
+                          "expectedCompletion": { "$ref": "#/$defs/date" },
+                          "completionDate":     { "$ref": "#/$defs/date" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

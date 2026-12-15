@@ -42,6 +42,10 @@ endif()
 
 add_library(bzon
     src/almanac.c
+    src/almanac_bin.c
+    src/almanac_desc.c
+    src/almanac_json.c
+    src/json.c
     src/status.c
     src/util.c)
 add_library(bzon::bzon ALIAS bzon)

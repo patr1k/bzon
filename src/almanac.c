@@ -47,8 +47,8 @@ typedef struct ctx {
     const bzon_schema *stack[BZAL_MAX_DEPTH];  /* ancestors, to catch pointer cycles */
     size_t             depth;
 
-    char   path[128];             /* JSON pointer of the node being built */
-    size_t path_len;
+    bzon_path path;               /* JSON pointer of the node being built */
+    bool      root_top;           /* the next build() is the root schema itself */
 } ctx;
 
 #define AT(c, T, off) ((T *)(void *)((c)->buf + (off)))
@@ -69,34 +69,13 @@ static void fail(ctx *c, bzon_status status, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
-    bzon_set_error(c->err, status, c->path, "%s", msg);
+    bzon_set_error(c->err, status, c->path.s, "%s", msg);
 }
 
-static void path_raw(ctx *c, const char *s) {
-    for (; *s && c->path_len + 1 < sizeof c->path; s++) c->path[c->path_len++] = *s;
-    c->path[c->path_len] = '\0';
-}
-
-/* Append "/<segment>" with RFC 6901 escaping (~ -> ~0, / -> ~1). */
-static void path_segment(ctx *c, const char *s) {
-    path_raw(c, "/");
-    for (; s && *s; s++) {
-        if (*s == '~') path_raw(c, "~0");
-        else if (*s == '/') path_raw(c, "~1");
-        else { char ch[2] = { *s, 0 }; path_raw(c, ch); }
-    }
-}
-
-static void path_index(ctx *c, size_t i) {
-    char num[32];
-    snprintf(num, sizeof num, "/%zu", i);
-    path_raw(c, num);
-}
-
-static void path_restore(ctx *c, size_t len) {
-    c->path_len = len;
-    c->path[len] = '\0';
-}
+#define path_raw(c, x)     bzon_path_raw(&(c)->path, (x))
+#define path_segment(c, x) bzon_path_segment(&(c)->path, (x))
+#define path_index(c, x)   bzon_path_index(&(c)->path, (x))
+#define path_restore(c, x) bzon_path_restore(&(c)->path, (x))
 
 /* ------------------------------------------------------------------------ */
 /* Block and vector growth                                                   */
@@ -151,12 +130,17 @@ static void vec_free(ctx *c, u32vec *v) {
     v->n = v->cap = 0;
 }
 
-/* Store a string; returns its offset (pointing at the bytes), or 0 for NULL/failure. */
+/* Store a string; returns its offset (pointing at the bytes), or 0 for NULL/failure.
+ * Strings must be UTF-8 so that the almanac can always be written as JSON. */
 static uint32_t put_str(ctx *c, const char *s) {
-    if (!s) return 0;
+    if (!s || c->status != BZON_OK) return 0;
     size_t n = strlen(s);
     if (n > BZAL_MAX_BLOCK) {
         fail(c, BZON_E_LIMIT, "string is too long");
+        return 0;
+    }
+    if (!bzon_utf8_valid(s, n)) {
+        fail(c, BZON_E_ALMANAC, "string is not valid UTF-8");
         return 0;
     }
     uint32_t off = reserve(c, sizeof(uint32_t) + n + 1, 4);
@@ -178,8 +162,8 @@ static uint32_t str_len(ctx *c, uint32_t off) {
 /* ------------------------------------------------------------------------ */
 
 /* Entry i's name is the uint32_t string offset at list + i * stride. Returns false and
- * reports an error if two names are equal. */
-static bool build_hash(ctx *c, uint32_t node_off, size_t stride, const char *what) {
+ * reports an error, at the later duplicate, if two names are equal. */
+static bool build_hash(ctx *c, uint32_t node_off, size_t stride, bool is_enum) {
     uint32_t count = AT(c, bzal_node, node_off)->count;
     if (count == 0) return true;
 
@@ -203,7 +187,15 @@ static bool build_hash(ctx *c, uint32_t node_off, size_t stride, const char *wha
             uint32_t other;
             memcpy(&other, c->buf + list + (size_t)(t[h] - 1) * stride, sizeof other);
             if (str_len(c, other) == len && memcmp(c->buf + other, c->buf + name, len) == 0) {
-                fail(c, BZON_E_ALMANAC, "duplicate %s \"%s\"", what, (const char *)(c->buf + name));
+                const char *str = (const char *)(c->buf + name);
+                if (is_enum) {
+                    path_raw(c, "/enum");
+                    path_index(c, i);
+                } else {
+                    path_raw(c, "/properties");
+                    path_segment(c, str);
+                }
+                fail(c, BZON_E_ALMANAC, "duplicate %s \"%s\"", is_enum ? "enum value" : "property name", str);
                 return false;
             }
             h = (h + 1) & (size - 1);
@@ -320,7 +312,7 @@ static void build_object(ctx *c, uint32_t off, const bzon_schema *s) {
 
     for (uint32_t i = 0; i < count && c->status == BZON_OK; i++) {
         const bzon_property *p = &s->properties[i];
-        size_t saved = c->path_len;
+        size_t saved = c->path.len;
         if (!p->name) {
             path_raw(c, "/properties");
             fail(c, BZON_E_ALMANAC, "property %u has no name", i);
@@ -348,7 +340,7 @@ static void build_object(ctx *c, uint32_t off, const bzon_schema *s) {
         AT(c, bzal_prop, prop)->node = child;
         path_restore(c, saved);
     }
-    build_hash(c, off, sizeof(bzal_prop), "property name");
+    build_hash(c, off, sizeof(bzal_prop), false);
 }
 
 static void build_array(ctx *c, uint32_t off, const bzon_schema *s) {
@@ -381,7 +373,7 @@ static void build_array(ctx *c, uint32_t off, const bzon_schema *s) {
     AT(c, bzal_node, off)->list = list;
 
     for (uint32_t i = 0; i < count; i++) {
-        size_t saved = c->path_len;
+        size_t saved = c->path.len;
         path_raw(c, "/prefixItems");
         path_index(c, i);
         uint32_t child = build(c, s->prefix_items[i]);
@@ -390,7 +382,7 @@ static void build_array(ctx *c, uint32_t off, const bzon_schema *s) {
         path_restore(c, saved);
     }
     if (s->items) {
-        size_t saved = c->path_len;
+        size_t saved = c->path.len;
         path_raw(c, "/items");
         uint32_t child = build(c, s->items);
         if (c->status != BZON_OK) return;
@@ -425,7 +417,7 @@ static void build_enum(ctx *c, uint32_t off, const bzon_schema *s) {
     n->list = list;
     n->size = count <= 256 ? 1 : 2;
     n->flags |= BZAL_F_INNER_FIXED;
-    build_hash(c, off, sizeof(uint32_t), "enum value");
+    build_hash(c, off, sizeof(uint32_t), true);
 }
 
 static uint32_t build(ctx *c, const bzon_schema *s) {
@@ -451,11 +443,14 @@ static uint32_t build(ctx *c, const bzon_schema *s) {
     check_fields(c, s);
     if (c->status != BZON_OK) return 0;
 
+    /* The root schema's description is the almanac's (stored in the block header). */
+    bool is_root = c->root_top;
+    c->root_top = false;
     c->stack[c->depth++] = s;
 
     uint32_t off = reserve(c, sizeof(bzal_node), 8);
     vec_push(c, &c->nodes, off);
-    uint32_t description = put_str(c, s->description);
+    uint32_t description = is_root ? 0 : put_str(c, s->description);
     if (c->status != BZON_OK) return 0;
 
     bzal_node *n = AT(c, bzal_node, off);
@@ -785,10 +780,26 @@ bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_alloc
 
     check_defs(&c);
 
+    /* The almanac description and the root schema's description are the same thing
+     * (in JSON both are the top-level "description"), so only one may be given. */
+    const char *alm_desc = desc->description ? desc->description : desc->root->description;
+    if (desc->description && desc->root->description &&
+        strcmp(desc->description, desc->root->description) != 0) {
+        path_raw(&c, "/description");
+        fail(&c, BZON_E_ALMANAC, "the almanac and its root schema have different descriptions; "
+                                 "set only one");
+        path_restore(&c, 0);
+    }
+
     /* Header, then the root tree, then each $defs tree (SPEC §4.5 order). */
     reserve(&c, sizeof(bzal_block), 8);
-    uint32_t description = put_str(&c, desc->description);
+    if (c.status == BZON_OK && alm_desc) path_raw(&c, "/description");
+    uint32_t description = put_str(&c, alm_desc);
+    path_restore(&c, 0);
+    if (c.status == BZON_OK && desc->id_string) path_raw(&c, "/$id");
     uint32_t id_string = put_str(&c, desc->id_string);
+    path_restore(&c, 0);
+    c.root_top = true;
     uint32_t root = build(&c, desc->root);
 
     uint32_t defs = reserve(&c, desc->def_count * sizeof(bzal_def), 4);
