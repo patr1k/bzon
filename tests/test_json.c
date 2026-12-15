@@ -5,7 +5,7 @@
 static json_val *parse_ok(json_doc *doc, const char *text) {
     bzon_error err;
     memset(&err, 0, sizeof err);
-    bzon_status st = json_parse(text, strlen(text), bzon_default_allocator(), JSON_DEFAULT_MAX_DEPTH, doc, &err);
+    bzon_status st = bzj_parse(text, strlen(text), bzon_default_allocator(), JSON_DEFAULT_MAX_DEPTH, doc, &err);
     if (st != BZON_OK) {
         fprintf(stderr, "  parse of %s failed: %s\n", text, err.message);
         return NULL;
@@ -18,13 +18,13 @@ static int parse_fails(const char *text, size_t len, bzon_status status, size_t 
     json_doc doc;
     bzon_error err;
     memset(&err, 0, sizeof err);
-    bzon_status st = json_parse(text, len, bzon_default_allocator(), 8, &doc, &err);
+    bzon_status st = bzj_parse(text, len, bzon_default_allocator(), 8, &doc, &err);
     int ok = st == status && err.status == status && err.offset == offset && doc.root == NULL;
     if (!ok)
         fprintf(stderr, "  input %.*s: expected %s at %zu, got %s at %llu (%s)\n", (int)len, text,
                 bzon_status_str(status), offset, bzon_status_str(st), (unsigned long long)err.offset,
                 err.message);
-    if (st == BZON_OK) json_doc_free(&doc);
+    if (st == BZON_OK) bzj_doc_free(&doc);
     return ok;
 }
 #define FAILS(text, status, offset) CHECK(parse_fails(text, sizeof(text) - 1, status, offset))
@@ -32,31 +32,31 @@ static int parse_fails(const char *text, size_t len, bzon_status status, size_t 
 /* Write a parsed tree back out (numbers verbatim). */
 static void write_val(json_writer *w, const json_val *v) {
     switch (v->kind) {
-    case JSON_NULL:  json_null(w); break;
-    case JSON_FALSE: json_bool(w, false); break;
-    case JSON_TRUE:  json_bool(w, true); break;
+    case JSON_NULL:  bzj_null(w); break;
+    case JSON_FALSE: bzj_bool(w, false); break;
+    case JSON_TRUE:  bzj_bool(w, true); break;
     case JSON_NUMBER: {
         /* No raw-number writer yet; integers round-trip through s64/u64. */
         int64_t s;
         uint64_t u;
-        if (json_to_s64(v, &s)) json_s64(w, s);
-        else if (json_to_u64(v, &u)) json_u64(w, u);
-        else json_string(w, "?", 1);
+        if (bzj_to_s64(v, &s)) bzj_s64(w, s);
+        else if (bzj_to_u64(v, &u)) bzj_u64(w, u);
+        else bzj_string(w, "?", 1);
         break;
     }
-    case JSON_STRING: json_string(w, v->u.str.s, v->u.str.len); break;
+    case JSON_STRING: bzj_string(w, v->u.str.s, v->u.str.len); break;
     case JSON_ARRAY:
-        json_begin_array(w);
+        bzj_begin_array(w);
         for (size_t i = 0; i < v->u.arr.count; i++) write_val(w, v->u.arr.items[i]);
-        json_end_array(w);
+        bzj_end_array(w);
         break;
     case JSON_OBJECT:
-        json_begin_object(w);
+        bzj_begin_object(w);
         for (size_t i = 0; i < v->u.obj.count; i++) {
-            json_key(w, v->u.obj.members[i].key, v->u.obj.members[i].key_len);
+            bzj_key(w, v->u.obj.members[i].key, v->u.obj.members[i].key_len);
             write_val(w, v->u.obj.members[i].val);
         }
-        json_end_object(w);
+        bzj_end_object(w);
         break;
     }
 }
@@ -64,9 +64,9 @@ static void write_val(json_writer *w, const json_val *v) {
 static char *write_tree(const json_val *v, bool pretty, bzon_buffer *buf) {
     json_writer w;
     buf->size = 0;
-    json_writer_init(&w, buf, pretty);
+    bzj_writer_init(&w, buf, pretty);
     write_val(&w, v);
-    json_finish(&w);
+    bzj_finish(&w);
     if (!w.ok || !bzon_buf_putc(buf, '\0')) return NULL;
     return (char *)buf->data;
 }
@@ -93,14 +93,14 @@ static void test_structure_and_order(void) {
     CHECK_EQ(arr->u.arr.items[2]->kind, JSON_NULL);
     CHECK_EQ(arr->u.arr.items[2]->offset, 17);
     CHECK_EQ(v->u.obj.members[1].val->u.obj.count, 0);
-    CHECK(json_find(v, "b") == &v->u.obj.members[0]);   /* first match */
-    CHECK(json_find(v, "zz") == NULL);
-    json_doc_free(&doc);
+    CHECK(bzj_find(v, "b") == &v->u.obj.members[0]);   /* first match */
+    CHECK(bzj_find(v, "zz") == NULL);
+    bzj_doc_free(&doc);
 
     CHECK(parse_ok(&doc, "\xEF\xBB\xBF[]"));     /* BOM is skipped */
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
     CHECK(parse_ok(&doc, "\"top-level string\""));
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
 }
 
 static void test_strings(void) {
@@ -114,7 +114,7 @@ static void test_strings(void) {
     CHECK_EQ(v->u.arr.items[3]->u.str.len, 8);
     CHECK(memcmp(v->u.arr.items[3]->u.str.s, "nul\0here", 9) == 0);
     CHECK_STR(v->u.arr.items[4]->u.str.s, "caf\xC3\xA9");
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
 
     FAILS("\"abc", BZON_E_JSON, 0);
     FAILS("\"a\\x\"", BZON_E_JSON, 2);
@@ -138,21 +138,21 @@ static void test_numbers(void) {
     json_val **it = v->u.arr.items;
     uint64_t u;
     int64_t s;
-    CHECK(it[0]->is_integer && json_to_u64(it[0], &u) && u == 0);
-    CHECK(json_to_s64(it[1], &s) && s == 0);
-    CHECK(!json_to_u64(it[1], &u));                  /* "-0" is negative for u64 purposes */
-    CHECK(json_to_u64(it[2], &u) && u == 12);
-    CHECK(json_to_s64(it[3], &s) && s == -7);
-    CHECK(!it[4]->is_integer && !json_to_u64(it[4], &u));
+    CHECK(it[0]->is_integer && bzj_to_u64(it[0], &u) && u == 0);
+    CHECK(bzj_to_s64(it[1], &s) && s == 0);
+    CHECK(!bzj_to_u64(it[1], &u));                  /* "-0" is negative for u64 purposes */
+    CHECK(bzj_to_u64(it[2], &u) && u == 12);
+    CHECK(bzj_to_s64(it[3], &s) && s == -7);
+    CHECK(!it[4]->is_integer && !bzj_to_u64(it[4], &u));
     CHECK(!it[5]->is_integer);
     CHECK_STR(it[6]->u.str.s, "-3.25E-2");           /* source text is kept */
-    CHECK(json_to_u64(it[7], &u) && u == UINT64_MAX);
-    CHECK(!json_to_s64(it[7], &s));
-    CHECK(!json_to_u64(it[8], &u));                  /* 2^64 overflows */
-    CHECK(json_to_s64(it[9], &s) && s == INT64_MIN);
-    CHECK(!json_to_s64(it[10], &s));
-    CHECK(!it[11]->is_integer && !json_to_u64(it[11], &u));
-    json_doc_free(&doc);
+    CHECK(bzj_to_u64(it[7], &u) && u == UINT64_MAX);
+    CHECK(!bzj_to_s64(it[7], &s));
+    CHECK(!bzj_to_u64(it[8], &u));                  /* 2^64 overflows */
+    CHECK(bzj_to_s64(it[9], &s) && s == INT64_MIN);
+    CHECK(!bzj_to_s64(it[10], &s));
+    CHECK(!it[11]->is_integer && !bzj_to_u64(it[11], &u));
+    bzj_doc_free(&doc);
 
     FAILS("01", BZON_E_JSON, 0);
     FAILS("-", BZON_E_JSON, 0);
@@ -184,11 +184,11 @@ static void test_syntax_errors(void) {
     json_doc doc;
     bzon_error err;
     const char *text = "{\n  \"a\": 1,\n  \"b\": ]\n}";
-    CHECK_EQ(json_parse(text, strlen(text), bzon_default_allocator(), 8, &doc, &err), BZON_E_JSON);
+    CHECK_EQ(bzj_parse(text, strlen(text), bzon_default_allocator(), 8, &doc, &err), BZON_E_JSON);
     CHECK_EQ(err.offset, 19);
     CHECK(strstr(err.message, "line 3, column 8") != NULL);
     unsigned long line, col;
-    json_line_col(text, strlen(text), 0, &line, &col);
+    bzj_line_col(text, strlen(text), 0, &line, &col);
     CHECK(line == 1 && col == 1);
 }
 
@@ -198,11 +198,11 @@ static void test_depth_limit(void) {
     memset(text + 8, ']', 8);
     json_doc doc;
     bzon_error err;
-    CHECK_EQ(json_parse(text, 16, bzon_default_allocator(), 8, &doc, &err), BZON_OK);
-    json_doc_free(&doc);
+    CHECK_EQ(bzj_parse(text, 16, bzon_default_allocator(), 8, &doc, &err), BZON_OK);
+    bzj_doc_free(&doc);
     memset(text, '[', 9);
     memset(text + 9, ']', 9);
-    CHECK_EQ(json_parse(text, 18, bzon_default_allocator(), 8, &doc, &err), BZON_E_LIMIT);
+    CHECK_EQ(bzj_parse(text, 18, bzon_default_allocator(), 8, &doc, &err), BZON_E_LIMIT);
     CHECK_EQ(err.offset, 8);
 }
 
@@ -211,17 +211,17 @@ static void test_pointer(void) {
     json_val *v = parse_ok(&doc, "{\"a/b\": {\"m~n\": [10, 20, {\"\": 5}]}, \"x\": 1}");
     CHECK(v);
     bool complete;
-    const json_val *r = json_pointer(v, "", &complete);
+    const json_val *r = bzj_pointer(v, "", &complete);
     CHECK(r == v && complete);
-    r = json_pointer(v, "/a~1b/m~0n/1", &complete);
+    r = bzj_pointer(v, "/a~1b/m~0n/1", &complete);
     CHECK(complete && r->kind == JSON_NUMBER && strcmp(r->u.str.s, "20") == 0);
-    r = json_pointer(v, "/a~1b/m~0n/2/", &complete);
+    r = bzj_pointer(v, "/a~1b/m~0n/2/", &complete);
     CHECK(complete && strcmp(r->u.str.s, "5") == 0);
-    r = json_pointer(v, "/a~1b/m~0n/9", &complete);
+    r = bzj_pointer(v, "/a~1b/m~0n/9", &complete);
     CHECK(!complete && r->kind == JSON_ARRAY);       /* deepest value reached */
-    r = json_pointer(v, "/nope/deeper", &complete);
+    r = bzj_pointer(v, "/nope/deeper", &complete);
     CHECK(!complete && r == v);
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
 }
 
 static void test_writer(void) {
@@ -243,22 +243,22 @@ static void test_writer(void) {
               "  \"t\": true,\n"
               "  \"n\": null\n"
               "}\n");
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
 
     /* The writer appends; a NUL inside a string is escaped. */
     buf.size = 0;
     CHECK(bzon_buf_puts(&buf, "pre:"));
     json_writer w;
-    json_writer_init(&w, &buf, false);
-    json_string(&w, "a\0b", 3);
-    json_u64(&w, UINT64_MAX);           /* invalid as a document, fine for the test */
+    bzj_writer_init(&w, &buf, false);
+    bzj_string(&w, "a\0b", 3);
+    bzj_u64(&w, UINT64_MAX);           /* invalid as a document, fine for the test */
     CHECK(w.ok);
     CHECK(bzon_buf_putc(&buf, '\0'));
     CHECK_STR((const char *)buf.data, "pre:\"a\\u0000b\"18446744073709551615");
 
     /* Unbalanced end is reported. */
-    json_writer_init(&w, &buf, false);
-    json_end_array(&w);
+    bzj_writer_init(&w, &buf, false);
+    bzj_end_array(&w);
     CHECK(!w.ok);
     bzon_buffer_free(&buf);
     CHECK(buf.data == NULL && buf.size == 0);
@@ -271,9 +271,9 @@ static void test_out_of_memory(void) {
         counting c = { 0, 0, n };
         bzon_allocator al = { c_alloc, c_realloc, c_free, &c };
         json_doc doc;
-        bzon_status st = json_parse(text, strlen(text), &al, 64, &doc, NULL);
+        bzon_status st = bzj_parse(text, strlen(text), &al, 64, &doc, NULL);
         if (st == BZON_OK) {
-            json_doc_free(&doc);
+            bzj_doc_free(&doc);
             CHECK_EQ(c.live, 0);
             CHECK(n > 3);
             break;

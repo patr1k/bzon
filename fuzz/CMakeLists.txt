@@ -6,7 +6,7 @@
 
 # The almanacs the container fuzzers use, embedded with bzonc.
 add_library(bzon_fuzz_common STATIC fuzz_common.c)
-target_link_libraries(bzon_fuzz_common PUBLIC bzon PRIVATE bzon_options)
+target_link_libraries(bzon_fuzz_common PUBLIC bzon_internal PRIVATE bzon_options)
 # fz_fix_crc uses the library's CRC-32 and little-endian helpers (src/util.h).
 target_include_directories(bzon_fuzz_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${PROJECT_SOURCE_DIR}/src)
 bzon_add_almanac(bzon_fuzz_common ALMANAC ../samples/employees.almanac.json OUTPUT alm/alm_fz_employees.h)

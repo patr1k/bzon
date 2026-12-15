@@ -1,7 +1,7 @@
 /*
  * Writes the seed corpora for the fuzz targets:
  *   make_corpus SOURCE_DIR OUT_DIR
- * OUT_DIR/container (fuzz_decode, fuzz_reader), encode, almanac_json, bzal, json_parse.
+ * OUT_DIR/container (fuzz_decode, fuzz_reader), encode, almanac_json, bzal, bzj_parse.
  */
 #include "fuzz.h"
 

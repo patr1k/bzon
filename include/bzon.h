@@ -1,8 +1,10 @@
 /*
  * libbzon: BZON (Binary + Zip Object Notation)
  *
- * Public API. The binary format is specified in docs/SPEC.md and the full planned
- * API in docs/API.md. This header declares only what is implemented so far.
+ * Public API. The binary format is specified in docs/SPEC.md, and docs/API.md explains
+ * the API and its compatibility promise.
+ *
+ * SPDX-License-Identifier: MIT
  */
 #ifndef BZON_H
 #define BZON_H
@@ -15,9 +17,28 @@
 extern "C" {
 #endif
 
-#define BZON_VERSION_MAJOR 0
-#define BZON_VERSION_MINOR 1
+/* Library version (Semantic Versioning). CMakeLists.txt reads it from here.
+ * BZON_VERSION_PRERELEASE is "" for a release, or e.g. "-rc1". */
+#define BZON_VERSION_MAJOR 1
+#define BZON_VERSION_MINOR 0
 #define BZON_VERSION_PATCH 0
+#define BZON_VERSION_PRERELEASE "-rc1"
+
+/* Marks the public functions. BZON_SHARED is defined for a shared libbzon and the code
+ * that uses it (the CMake target does both); BZON_BUILDING only inside the library. */
+#if !defined(BZON_SHARED)
+#  define BZON_API
+#elif defined(_WIN32)
+#  if defined(BZON_BUILDING)
+#    define BZON_API __declspec(dllexport)
+#  else
+#    define BZON_API __declspec(dllimport)
+#  endif
+#elif defined(__GNUC__) || defined(__clang__)
+#  define BZON_API __attribute__((visibility("default")))
+#else
+#  define BZON_API
+#endif
 
 /* BZON container format version written in container headers (SPEC §5.1). */
 #define BZON_FORMAT_VERSION 1
@@ -36,6 +57,10 @@ extern "C" {
 #else
 #  define BZON_ALIGNED(n) __attribute__((aligned(n)))
 #endif
+
+/* Version of the library in use, e.g. "1.0.0" or "1.0.0-rc1". With a shared library it
+ * can differ from the BZON_VERSION_* macros the caller was compiled with. */
+BZON_API const char *bzon_version(void);
 
 /* ------------------------------------------------------------------------ */
 /* Errors                                                                    */
@@ -69,7 +94,7 @@ typedef struct bzon_error {
 } bzon_error;
 
 /* Short, static description of a status code. Never returns NULL. */
-const char *bzon_status_str(bzon_status s);
+BZON_API const char *bzon_status_str(bzon_status s);
 
 /* ------------------------------------------------------------------------ */
 /* Memory                                                                    */
@@ -97,7 +122,7 @@ typedef struct bzon_buffer {
 } bzon_buffer;
 
 /* Free the buffer's memory and reset it to empty (keeping .alloc). NULL is allowed. */
-void bzon_buffer_free(bzon_buffer *buf);
+BZON_API void bzon_buffer_free(bzon_buffer *buf);
 
 /* ------------------------------------------------------------------------ */
 /* Almanac description (SPEC §4)                                             */
@@ -178,26 +203,26 @@ typedef struct bzon_almanac bzon_almanac;   /* opaque, immutable once compiled *
  * one relocatable block, so `desc` may be freed afterwards.
  * On failure *out is set to NULL and `err` (if non-NULL) describes the problem; its
  * `path` is a JSON pointer into the equivalent JSON almanac, e.g. "/properties/dob". */
-bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_allocator *alloc,
-                                 bzon_almanac **out, bzon_error *err);
+BZON_API bzon_status bzon_almanac_compile(const bzon_almanac_desc *desc, const bzon_allocator *alloc,
+                                          bzon_almanac **out, bzon_error *err);
 
 /* Parse the JSON form of an almanac (SPEC §4) and compile it. Property order is kept.
  * On failure, err->path is a JSON pointer into the document and err->offset the byte
  * offset of the offending value (or of the syntax error). */
-bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
-                                   bzon_almanac **out, bzon_error *err);
+BZON_API bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allocator *alloc,
+                                            bzon_almanac **out, bzon_error *err);
 
 /* Write the almanac in its JSON form, appended to `out`. Compiling the result gives a
  * byte-identical almanac. Keyword order is canonical, so the text may differ from the
  * original document. */
-bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer *out);
+BZON_API bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer *out);
 
 /* Rebuild a pointer-based description from a compiled almanac. It does not depend on
  * `a`; free it with bzon_almanac_desc_free. Compiling the result gives a byte-identical
  * almanac. The root's description is returned in desc->description. */
-bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *alloc,
-                                 bzon_almanac_desc **out);
-void bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
+BZON_API bzon_status bzon_almanac_to_desc(const bzon_almanac *a, const bzon_allocator *alloc,
+                                          bzon_almanac_desc **out);
+BZON_API void bzon_almanac_desc_free(bzon_almanac_desc *desc, const bzon_allocator *alloc);
 
 /* Binary almanac files (.bzal): a 32-byte header plus the compiled block exactly as it
  * sits in memory. A cache for one byte order and BZON_ALMANAC_LAYOUT_VERSION, not an
@@ -211,32 +236,32 @@ enum {
 };
 
 /* Append the .bzal form of `a` to `out`. */
-bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out);
+BZON_API bzon_status bzon_almanac_save(const bzon_almanac *a, bzon_buffer *out);
 
 /* Load a .bzal file. Unless BZON_ALM_LOAD_TRUSTED is given, the CRC is checked and the
  * block must be exactly what the compiler would produce, so untrusted files are safe. */
-bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
-                              const bzon_allocator *alloc, bzon_almanac **out, bzon_error *err);
+BZON_API bzon_status bzon_almanac_load(const void *data, size_t size, uint32_t flags,
+                                       const bzon_allocator *alloc, bzon_almanac **out, bzon_error *err);
 
 /* Free a compiled almanac. NULL is allowed. */
-void bzon_almanac_free(bzon_almanac *a);
+BZON_API void bzon_almanac_free(bzon_almanac *a);
 
 /* The 16-bit almanac ID written into container headers. */
-uint16_t bzon_almanac_id(const bzon_almanac *a);
+BZON_API uint16_t bzon_almanac_id(const bzon_almanac *a);
 
 /* The 32-bit schema fingerprint written into container headers (SPEC §4.8). It changes
  * whenever names, types, order, lengths, nullability, compression or enum values do, so
  * a container written before such an edit is rejected even if $id stayed the same. */
-uint32_t bzon_almanac_fingerprint(const bzon_almanac *a);
+BZON_API uint32_t bzon_almanac_fingerprint(const bzon_almanac *a);
 
 /* Identifier width I in bytes (1 or 2), fixed by the highest key identifier. */
-unsigned bzon_almanac_id_width(const bzon_almanac *a);
+BZON_API unsigned bzon_almanac_id_width(const bzon_almanac *a);
 
 /* Number of key identifiers, which is also the highest identifier (0 if none). */
-unsigned bzon_almanac_key_count(const bzon_almanac *a);
+BZON_API unsigned bzon_almanac_key_count(const bzon_almanac *a);
 
 /* Almanac ID for a string $id: 32-bit FNV-1a over the bytes, folded to 16 bits. */
-uint16_t bzon_almanac_id_from_string(const char *s, size_t len);
+BZON_API uint16_t bzon_almanac_id_from_string(const char *s, size_t len);
 
 /* ------------------------------------------------------------------------ */
 /* Value tree                                                                */
@@ -253,44 +278,44 @@ typedef enum bzon_kind {
 } bzon_kind;
 
 /* NULL if the allocator is incomplete or the allocation fails. */
-bzon_doc *bzon_doc_new(const bzon_allocator *alloc);
-void      bzon_doc_free(bzon_doc *doc);   /* NULL is allowed */
+BZON_API bzon_doc *bzon_doc_new(const bzon_allocator *alloc);
+BZON_API void      bzon_doc_free(bzon_doc *doc);   /* NULL is allowed */
 
 /* Constructors copy their input into the doc. On allocation failure they return NULL
  * and mark the doc as failed; bzon_encode then returns BZON_E_NOMEM for any tree in
  * that doc, so a builder can chain calls and check once at the end. */
-bzon_value *bzon_new_null  (bzon_doc *d);
-bzon_value *bzon_new_bool  (bzon_doc *d, bool v);
-bzon_value *bzon_new_int   (bzon_doc *d, int64_t v);
-bzon_value *bzon_new_uint  (bzon_doc *d, uint64_t v);
-bzon_value *bzon_new_float (bzon_doc *d, double v);
-bzon_value *bzon_new_string(bzon_doc *d, const char *s, size_t len);
-bzon_value *bzon_new_blob  (bzon_doc *d, const void *p, size_t len);
-bzon_value *bzon_new_array (bzon_doc *d);
-bzon_value *bzon_new_object(bzon_doc *d);
+BZON_API bzon_value *bzon_new_null  (bzon_doc *d);
+BZON_API bzon_value *bzon_new_bool  (bzon_doc *d, bool v);
+BZON_API bzon_value *bzon_new_int   (bzon_doc *d, int64_t v);
+BZON_API bzon_value *bzon_new_uint  (bzon_doc *d, uint64_t v);
+BZON_API bzon_value *bzon_new_float (bzon_doc *d, double v);
+BZON_API bzon_value *bzon_new_string(bzon_doc *d, const char *s, size_t len);
+BZON_API bzon_value *bzon_new_blob  (bzon_doc *d, const void *p, size_t len);
+BZON_API bzon_value *bzon_new_array (bzon_doc *d);
+BZON_API bzon_value *bzon_new_object(bzon_doc *d);
 
 /* Add a value to an array, or set an object member (replacing an existing member of the
  * same name in its original position). Both values must belong to the same doc. A value
  * may be added in several places, but must not contain itself.
  * Errors: BZON_E_ARG (NULL, other doc, or v == container; BZON_E_NOMEM instead if the
  * doc has failed), BZON_E_TYPE (container has the wrong kind), BZON_E_NOMEM. */
-bzon_status bzon_array_push(bzon_value *arr, bzon_value *v);
-bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v);
+BZON_API bzon_status bzon_array_push(bzon_value *arr, bzon_value *v);
+BZON_API bzon_status bzon_object_set(bzon_value *obj, const char *key, bzon_value *v);
 
 /* Reading a tree. Accessors used on the wrong kind return 0, false or NULL. INT and
  * UINT values can be read with either integer accessor when the value fits, and
  * bzon_value_float accepts every numeric kind. */
-bzon_kind   bzon_value_kind  (const bzon_value *v);                         /* NULL -> NULL kind */
-bzon_value *bzon_object_get  (const bzon_value *obj, const char *key);      /* NULL if absent */
-bzon_value *bzon_array_get   (const bzon_value *arr, size_t i);             /* NULL if out of range */
-size_t      bzon_value_count (const bzon_value *v);                         /* array/object size */
-bool        bzon_object_entry(const bzon_value *obj, size_t i, const char **key, bzon_value **val);
-bool        bzon_value_bool  (const bzon_value *v);
-int64_t     bzon_value_int   (const bzon_value *v);
-uint64_t    bzon_value_uint  (const bzon_value *v);
-double      bzon_value_float (const bzon_value *v);
-const char *bzon_value_string(const bzon_value *v, size_t *len);   /* NUL-terminated */
-const void *bzon_value_blob  (const bzon_value *v, size_t *len);
+BZON_API bzon_kind   bzon_value_kind  (const bzon_value *v);                         /* NULL -> NULL kind */
+BZON_API bzon_value *bzon_object_get  (const bzon_value *obj, const char *key);      /* NULL if absent */
+BZON_API bzon_value *bzon_array_get   (const bzon_value *arr, size_t i);             /* NULL if out of range */
+BZON_API size_t      bzon_value_count (const bzon_value *v);                         /* array/object size */
+BZON_API bool        bzon_object_entry(const bzon_value *obj, size_t i, const char **key, bzon_value **val);
+BZON_API bool        bzon_value_bool  (const bzon_value *v);
+BZON_API int64_t     bzon_value_int   (const bzon_value *v);
+BZON_API uint64_t    bzon_value_uint  (const bzon_value *v);
+BZON_API double      bzon_value_float (const bzon_value *v);
+BZON_API const char *bzon_value_string(const bzon_value *v, size_t *len);   /* NUL-terminated */
+BZON_API const void *bzon_value_blob  (const bzon_value *v, size_t *len);
 
 /* ------------------------------------------------------------------------ */
 /* Encoding (SPEC §5, §6)                                                    */
@@ -310,6 +335,10 @@ enum {
     BZON_ENC_NO_VALUE_COMPRESSION = 1u << 3   /* store `compress` fields raw (tag 0x00) */
 };
 
+/* Options structs may gain fields in a minor release, and zero will always mean the
+ * default for a new one. So initialise them by name, or zero them and then assign:
+ *     bzon_encode_opts o = { .level = -1, .flags = BZON_ENC_COMPRESS };
+ * Note `level`: 0 is zlib's "no compression", and -1 the default. */
 typedef struct bzon_encode_opts {
     uint32_t flags;      /* BZON_ENC_* */
     int      level;      /* zlib level 0-9, or -1 for the default */
@@ -332,8 +361,8 @@ typedef struct bzon_encode_opts {
  * that is smaller (even at W = 5); values under 16 bytes are always stored. Inside a
  * BZON_ENC_COMPRESS container they are always stored (SPEC §6.3). Without zlib,
  * everything is stored, which is still valid. */
-bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
-                        const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+BZON_API bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
+                                 const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
 
 /* ------------------------------------------------------------------------ */
 /* JSON bridge                                                               */
@@ -344,19 +373,20 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
  * Errors: BZON_E_JSON, BZON_E_LIMIT (nesting deeper than 1024), BZON_E_RANGE (number
  * beyond double), BZON_E_NOMEM; err->offset is the byte offset and the message starts
  * with "line L, column C: ". */
-bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc,
-                            bzon_value **out, bzon_error *err);
+BZON_API bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc,
+                                     bzon_value **out, bzon_error *err);
 
 /* JSON text -> container: bzon_json_parse then bzon_encode, using out's allocator.
  * Encoding errors also get err->offset and a "line L, column C: " prefix that point at
  * the failing value in the JSON text. */
-bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len,
-                             const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
+BZON_API bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len,
+                                      const bzon_encode_opts *opts, bzon_buffer *out, bzon_error *err);
 
 /* ------------------------------------------------------------------------ */
 /* Reading: reader and cursor (SPEC §7)                                      */
 /* ------------------------------------------------------------------------ */
 
+/* May gain fields in a minor release, like bzon_encode_opts: zero means the default. */
 typedef struct bzon_decode_opts {
     uint64_t max_uncompressed_size;  /* 0 = BZON_DEFAULT_MAX_UNCOMPRESSED_SIZE (1 GiB):
                                         limits a compressed container's data
@@ -378,10 +408,10 @@ typedef struct bzon_reader bzon_reader;
  * BZON_E_UNSUPPORTED (compressed container in a build without zlib), BZON_E_ZLIB,
  * BZON_E_LIMIT,
  * BZON_E_NOMEM, BZON_E_ARG. */
-bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
-                             const bzon_decode_opts *opts, const bzon_allocator *alloc,
-                             bzon_reader **out, bzon_error *err);
-void        bzon_reader_close(bzon_reader *r);   /* NULL is allowed */
+BZON_API bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t size,
+                                      const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                                      bzon_reader **out, bzon_error *err);
+BZON_API void        bzon_reader_close(bzon_reader *r);   /* NULL is allowed */
 
 /* A position in a container: a small value, copied freely, valid while its reader lives.
  * Treat the fields as private. A zeroed cursor is invalid; functions given one return
@@ -395,43 +425,43 @@ typedef struct bzon_cursor {
     uint8_t            flags;
 } bzon_cursor;
 
-bzon_cursor bzon_root(const bzon_reader *r);
+BZON_API bzon_cursor bzon_root(const bzon_reader *r);
 
-bzon_type   bzon_cursor_type(bzon_cursor c);       /* the schema's type, never BZON_REF */
-bool        bzon_cursor_is_null(bzon_cursor c);
+BZON_API bzon_type   bzon_cursor_type(bzon_cursor c);       /* the schema's type, never BZON_REF */
+BZON_API bool        bzon_cursor_is_null(bzon_cursor c);
 
 /* Navigation. BZON_E_NOT_FOUND for an absent key (or one the almanac doesn't have),
  * BZON_E_RANGE for an index out of bounds, BZON_E_TYPE on the wrong type or on null. */
-bzon_status bzon_cursor_key   (bzon_cursor obj, const char *key, bzon_cursor *out);
-bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
-bzon_status bzon_cursor_index (bzon_cursor arr, uint64_t index, bzon_cursor *out);
-uint64_t    bzon_cursor_count (bzon_cursor arr);   /* element count; 0 for non-arrays or on error */
+BZON_API bzon_status bzon_cursor_key   (bzon_cursor obj, const char *key, bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_index (bzon_cursor arr, uint64_t index, bzon_cursor *out);
+BZON_API uint64_t    bzon_cursor_count (bzon_cursor arr);   /* element count; 0 for non-arrays or on error */
 
 /* RFC 6901 JSON pointer from c, e.g. "/41/firstName". "" is c itself. */
-bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *out);
 
 /* Scalars. The integer accessors read any integer type whose value fits the result
  * (BZON_E_RANGE otherwise); bzon_cursor_double reads any numeric type. */
-bzon_status bzon_cursor_bool  (bzon_cursor c, bool *out);
-bzon_status bzon_cursor_int   (bzon_cursor c, int64_t *out);
-bzon_status bzon_cursor_uint  (bzon_cursor c, uint64_t *out);
-bzon_status bzon_cursor_double(bzon_cursor c, double *out);
+BZON_API bzon_status bzon_cursor_bool  (bzon_cursor c, bool *out);
+BZON_API bzon_status bzon_cursor_int   (bzon_cursor c, int64_t *out);
+BZON_API bzon_status bzon_cursor_uint  (bzon_cursor c, uint64_t *out);
+BZON_API bzon_status bzon_cursor_double(bzon_cursor c, double *out);
 /* Enum index and name (a NUL-terminated string owned by the almanac); either may be NULL. */
-bzon_status bzon_cursor_enum  (bzon_cursor c, uint32_t *index, const char **name);
+BZON_API bzon_status bzon_cursor_enum  (bzon_cursor c, uint32_t *index, const char **name);
 
 /* Zero-copy pointers into the container, valid while the reader lives. Strings are NOT
  * NUL-terminated. BZON_E_COMPRESSED for a value stored compressed (SPEC §6.3). */
-bzon_status bzon_cursor_string(bzon_cursor c, const char **data, size_t *len);
-bzon_status bzon_cursor_blob  (bzon_cursor c, const void **data, size_t *len);
+BZON_API bzon_status bzon_cursor_string(bzon_cursor c, const char **data, size_t *len);
+BZON_API bzon_status bzon_cursor_blob  (bzon_cursor c, const void **data, size_t *len);
 
 /* For strings and blobs, stored or compressed alike. */
-bool        bzon_cursor_is_compressed(bzon_cursor c);
-bzon_status bzon_cursor_data_size(bzon_cursor c, uint64_t *size);   /* uncompressed size */
+BZON_API bool        bzon_cursor_is_compressed(bzon_cursor c);
+BZON_API bzon_status bzon_cursor_data_size(bzon_cursor c, uint64_t *size);   /* uncompressed size */
 /* Copy the bytes into dst (at least data_size bytes). */
-bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size);
+BZON_API bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size);
 /* Or into memory from the reader's allocator; release it with bzon_free. */
-bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
-void        bzon_free(const bzon_reader *r, void *p, size_t len);
+BZON_API bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
+BZON_API void        bzon_free(const bzon_reader *r, void *p, size_t len);
 
 /* Iterate over the present keys of an object (in almanac order) or over the elements of
  * an array. bzon_iter_next returns false at the end or on an error: bzon_iter_status
@@ -442,19 +472,19 @@ typedef struct bzon_iter {
     bzon_status status;
 } bzon_iter;
 
-bzon_iter   bzon_iter_begin(bzon_cursor obj_or_arr);
-bool        bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor *value);
-bzon_status bzon_iter_status(const bzon_iter *it);
+BZON_API bzon_iter   bzon_iter_begin(bzon_cursor obj_or_arr);
+BZON_API bool        bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor *value);
+BZON_API bzon_status bzon_iter_status(const bzon_iter *it);
 
 /* Decode the subtree at c into a value tree in `doc` (fully checked). Enums become their
  * names, unsigned integers UINT, signed INT, floats FLOAT. */
-bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
+BZON_API bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
 
 /* Decode a whole container into a new doc (free with bzon_doc_free). Every byte is
  * checked, as with `validate`. Strings and blobs are copied: `data` may be freed after. */
-bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
-                        const bzon_decode_opts *opts, const bzon_allocator *alloc,
-                        bzon_doc **out_doc, bzon_value **out_root, bzon_error *err);
+BZON_API bzon_status bzon_decode(const bzon_almanac *a, const void *data, size_t size,
+                                 const bzon_decode_opts *opts, const bzon_allocator *alloc,
+                                 bzon_doc **out_doc, bzon_value **out_root, bzon_error *err);
 
 /* ------------------------------------------------------------------------ */
 /* JSON output                                                               */
@@ -466,12 +496,12 @@ enum { BZON_JSON_PRETTY = 1u << 0 };
  * as the same value at the precision they were decoded from (an f32 6.1 prints as 6.1).
  * Blobs are base64 strings. Errors: BZON_E_RANGE (NaN or infinity), BZON_E_LIMIT (deeper
  * than BZON_MAX_DEPTH_LIMIT), BZON_E_NOMEM, BZON_E_ARG. */
-bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *out, bzon_error *err);
+BZON_API bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *out, bzon_error *err);
 
 /* Container -> JSON text, without building a tree. Same checks as bzon_decode. */
-bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t size,
-                             const bzon_decode_opts *opts, uint32_t json_flags,
-                             bzon_buffer *out, bzon_error *err);
+BZON_API bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t size,
+                                      const bzon_decode_opts *opts, uint32_t json_flags,
+                                      bzon_buffer *out, bzon_error *err);
 
 #ifdef __cplusplus
 }

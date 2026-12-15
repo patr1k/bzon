@@ -2,7 +2,7 @@ function(bzon_add_test name)
     add_executable(${name} ${name}.c)
     # Tests may use the library's internal headers (block layout, lookup helpers).
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    target_link_libraries(${name} PRIVATE bzon bzon_options)
+    target_link_libraries(${name} PRIVATE bzon_internal bzon_options)
     target_compile_definitions(${name} PRIVATE BZON_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -13,6 +13,15 @@ bzon_add_test(test_almanac_json)
 bzon_add_test(test_encode)
 bzon_add_test(test_decode)
 bzon_add_test(test_compress)
+
+# A static library can't hide its internal functions, so they all need a bz prefix; a
+# shared one must export the public functions and nothing else.
+if(UNIX AND CMAKE_NM AND NOT BZON_SANITIZE AND NOT BZON_BUILD_FUZZERS)
+    add_test(NAME symbols COMMAND ${CMAKE_COMMAND}
+        -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:bzon> -DTYPE=${bzon_type}
+        -DHEADER=${PROJECT_SOURCE_DIR}/include/bzon.h
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/symbols.cmake)
+endif()
 
 # ---- bzonc: golden files, command line, and generated headers used from C and C++ ----
 if(BZON_BUILD_TOOLS)
@@ -80,5 +89,15 @@ if(BZON_BUILD_TOOLS)
             target_compile_options(test_generated_cpp PRIVATE -Wall -Wextra -Wpedantic -Werror)
         endif()
         add_test(NAME test_generated_cpp COMMAND test_generated_cpp)
+    endif()
+
+    # These use the public library. On Windows its DLL must be on the search path.
+    if(WIN32 AND bzon_type STREQUAL "SHARED_LIBRARY")
+        set_tests_properties(test_generated test_generated_c99 PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:bzon>")
+        if(TARGET test_generated_cpp)
+            set_tests_properties(test_generated_cpp PROPERTIES
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:bzon>")
+        endif()
     endif()
 endif()

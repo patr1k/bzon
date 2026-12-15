@@ -2,14 +2,14 @@
 
 #ifndef BZON_HAVE_ZLIB
 
-bool bz_have_zlib(void) { return false; }
+bool bzz_have_zlib(void) { return false; }
 
-bzon_status bz_deflate(const void *src, size_t n, int level, size_t limit, bzon_buffer *out) {
+bzon_status bzz_deflate(const void *src, size_t n, int level, size_t limit, bzon_buffer *out) {
     (void)src; (void)n; (void)level; (void)limit; (void)out;
     return BZON_E_UNSUPPORTED;
 }
 
-bzon_status bz_inflate(const void *src, size_t n, void *dst, size_t dst_len, const bzon_allocator *al,
+bzon_status bzz_inflate(const void *src, size_t n, void *dst, size_t dst_len, const bzon_allocator *al,
                        const char **why) {
     (void)src; (void)n; (void)dst; (void)dst_len; (void)al; (void)why;
     return BZON_E_UNSUPPORTED;
@@ -19,7 +19,7 @@ bzon_status bz_inflate(const void *src, size_t n, void *dst, size_t dst_len, con
 
 #include <zlib.h>
 
-bool bz_have_zlib(void) { return true; }
+bool bzz_have_zlib(void) { return true; }
 
 /* zlib's free callback has no size, but ours needs one: keep it in front of the block.
  * The header is 8 bytes, which keeps the 8-byte alignment our allocators give. */
@@ -44,7 +44,7 @@ static void z_free(voidpf opaque, voidpf ptr) {
 /* Largest piece handed to zlib at once: its counters are 32-bit. */
 #define Z_CHUNK ((size_t)1 << 30)
 
-bzon_status bz_deflate(const void *src, size_t n, int level, size_t limit, bzon_buffer *out) {
+bzon_status bzz_deflate(const void *src, size_t n, int level, size_t limit, bzon_buffer *out) {
     const bzon_allocator *al = bzon_buf_allocator(out);
     if (!al) return BZON_E_ARG;
     z_stream z;
@@ -85,7 +85,7 @@ bzon_status bz_deflate(const void *src, size_t n, int level, size_t limit, bzon_
     return st;
 }
 
-bzon_status bz_inflate(const void *src, size_t n, void *dst, size_t dst_len, const bzon_allocator *al,
+bzon_status bzz_inflate(const void *src, size_t n, void *dst, size_t dst_len, const bzon_allocator *al,
                        const char **why) {
     static const char size_msg[] = "inflated size does not match the declared size";
     z_stream z;

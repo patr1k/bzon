@@ -5,7 +5,7 @@
 add_executable(bzon_bench bench.c)
 # The JSON side decodes base64 with the library's own helper (src/util.h).
 target_include_directories(bzon_bench PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(bzon_bench PRIVATE bzon bzon_options)
+target_link_libraries(bzon_bench PRIVATE bzon_internal bzon_options)
 set_target_properties(bzon_bench PROPERTIES C_EXTENSIONS OFF)
 if(BZON_WITH_ZLIB)
     # For the size of zlib-compressed JSON, and the zlib version in the report.

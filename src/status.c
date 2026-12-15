@@ -1,5 +1,13 @@
 #include "bzon.h"
 
+#define STR_(x) #x
+#define STR(x) STR_(x)
+
+const char *bzon_version(void) {
+    return STR(BZON_VERSION_MAJOR) "." STR(BZON_VERSION_MINOR) "." STR(BZON_VERSION_PATCH)
+           BZON_VERSION_PRERELEASE;
+}
+
 const char *bzon_status_str(bzon_status s) {
     switch (s) {
     case BZON_OK:                 return "ok";

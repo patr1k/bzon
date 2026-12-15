@@ -1,6 +1,6 @@
 add_library(bzon_tools_common STATIC common.c)
-target_link_libraries(bzon_tools_common PUBLIC bzon PRIVATE $<BUILD_INTERFACE:bzon_options>)
-target_compile_definitions(bzon_tools_common PUBLIC BZON_TOOLS_VERSION="${PROJECT_VERSION}")
+target_link_libraries(bzon_tools_common PUBLIC bzon_internal PRIVATE $<BUILD_INTERFACE:bzon_options>)
+target_compile_definitions(bzon_tools_common PUBLIC BZON_TOOLS_VERSION="${BZON_VERSION}${BZON_VERSION_PRERELEASE}")
 set_target_properties(bzon_tools_common PROPERTIES C_EXTENSIONS OFF)
 
 # Both tools use the library's internal headers: bzonc names keys from the compiled
@@ -11,7 +11,7 @@ add_executable(bzon_tool bzon.c)
 set_target_properties(bzon_tool PROPERTIES OUTPUT_NAME bzon)
 foreach(tool bzonc bzon_tool)
     target_include_directories(${tool} PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    target_link_libraries(${tool} PRIVATE bzon_tools_common bzon $<BUILD_INTERFACE:bzon_options>)
+    target_link_libraries(${tool} PRIVATE bzon_tools_common bzon_internal $<BUILD_INTERFACE:bzon_options>)
     set_target_properties(${tool} PROPERTIES C_EXTENSIONS OFF)
 endforeach()
 add_executable(bzon::bzonc ALIAS bzonc)

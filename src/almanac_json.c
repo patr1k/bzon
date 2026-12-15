@@ -79,7 +79,7 @@ static bool get_bool(conv *c, const json_val *v, const char *kw) {
 
 static uint64_t get_length(conv *c, const json_val *v, const char *kw) {
     uint64_t x = 0;
-    if (!json_to_u64(v, &x)) cfail(c, v, "`%s` must be a non-negative integer (at most 2^64-1)", kw);
+    if (!bzj_to_u64(v, &x)) cfail(c, v, "`%s` must be a non-negative integer (at most 2^64-1)", kw);
     return x;
 }
 
@@ -318,13 +318,13 @@ static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *requ
 static void conv_almanac(conv *c, const json_val *root, bzon_almanac_desc *d) {
     if (root->kind != JSON_OBJECT) { cfail(c, root, "an almanac must be a JSON object"); return; }
 
-    const json_member *id = json_find(root, "$id");
+    const json_member *id = bzj_find(root, "$id");
     if (!id) { cfail(c, root, "almanac needs an `$id` (an integer 0-65535 or a string)"); return; }
     bzon_path_raw(&c->path, "/$id");
     uint64_t n;
     if (id->val->kind == JSON_STRING) {
         d->id_string = cstring(c, id->val, "`$id`");
-    } else if (json_to_u64(id->val, &n) && n <= 0xFFFF) {
+    } else if (bzj_to_u64(id->val, &n) && n <= 0xFFFF) {
         d->id = (uint16_t)n;
     } else {
         cfail(c, id->val, "`$id` must be an integer 0-65535 or a string");
@@ -332,7 +332,7 @@ static void conv_almanac(conv *c, const json_val *root, bzon_almanac_desc *d) {
     if (c->status != BZON_OK) return;
     bzon_path_restore(&c->path, 0);
 
-    const json_member *desc = json_find(root, "description");
+    const json_member *desc = bzj_find(root, "description");
     if (desc) {
         bzon_path_raw(&c->path, "/description");
         d->description = cstring(c, desc->val, "`description`");
@@ -340,7 +340,7 @@ static void conv_almanac(conv *c, const json_val *root, bzon_almanac_desc *d) {
         bzon_path_restore(&c->path, 0);
     }
 
-    const json_member *defs = json_find(root, "$defs");
+    const json_member *defs = bzj_find(root, "$defs");
     if (defs) {
         const json_val *dv = defs->val;
         if (dv->kind != JSON_OBJECT) {
@@ -386,7 +386,7 @@ bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allo
     }
 
     json_doc doc;
-    bzon_status st = json_parse(json ? json : "", len, al, ALMANAC_JSON_MAX_DEPTH, &doc, err);
+    bzon_status st = bzj_parse(json ? json : "", len, al, ALMANAC_JSON_MAX_DEPTH, &doc, err);
     if (st != BZON_OK) return st;
 
     conv c;
@@ -403,13 +403,13 @@ bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allo
         if (st != BZON_OK && err && st != BZON_E_NOMEM) {
             /* Compiler paths mirror the JSON structure: find the offending value. */
             bool complete;
-            const json_val *at = json_pointer(doc.root, err->path, &complete);
+            const json_val *at = bzj_pointer(doc.root, err->path, &complete);
             err->offset = at ? at->offset : 0;
         }
     }
-    if (st != BZON_OK && st != BZON_E_NOMEM) json_error_position(err, json, len);
+    if (st != BZON_OK && st != BZON_E_NOMEM) bzj_error_position(err, json, len);
     bzon_arena_free(&c.ar);
-    json_doc_free(&doc);
+    bzj_doc_free(&doc);
     return st;
 }
 
@@ -418,11 +418,11 @@ bzon_status bzon_almanac_from_json(const char *json, size_t len, const bzon_allo
 /* ------------------------------------------------------------------------ */
 
 static void put_str_val(json_writer *w, const bzon_almanac *a, uint32_t off) {
-    json_string(w, bzal_str(a, off), bzal_str_len(a, off));
+    bzj_string(w, bzal_str(a, off), bzal_str_len(a, off));
 }
 
 static void put_key(json_writer *w, const char *k) {
-    json_key(w, k, strlen(k));
+    bzj_key(w, k, strlen(k));
 }
 
 /* "$ref" value: "#/$defs/" + name escaped as a JSON pointer segment. */
@@ -437,7 +437,7 @@ static void put_ref(json_writer *w, const bzon_almanac *a, uint32_t name) {
         else if (s[i] == '/') ok = bzon_buf_puts(&tmp, "~1");
         else ok = bzon_buf_putc(&tmp, s[i]);
     }
-    if (ok) json_string(w, (const char *)tmp.data, tmp.size);
+    if (ok) bzj_string(w, (const char *)tmp.data, tmp.size);
     else w->ok = false;
     bzon_buffer_free(&tmp);
 }
@@ -451,50 +451,50 @@ static void put_node_body(json_writer *w, const bzon_almanac *a, uint32_t off, i
         put_ref(w, a, n->ref_name);
     } else if (n->type == BZON_ENUM) {
         put_key(w, "enum");
-        json_begin_array(w);
+        bzj_begin_array(w);
         const uint32_t *vals = bzal_u32s(a, n->list);
         for (uint32_t i = 0; i < n->count; i++) put_str_val(w, a, vals[i]);
-        json_end_array(w);
+        bzj_end_array(w);
     } else {
         put_key(w, "type");
-        json_string(w, k_type_names[n->type], strlen(k_type_names[n->type]));
+        bzj_string(w, k_type_names[n->type], strlen(k_type_names[n->type]));
     }
-    if (n->flags & BZAL_F_HAS_LENGTH) { put_key(w, "length"); json_u64(w, n->length); }
-    if (n->max_length) { put_key(w, "max_length"); json_u64(w, n->max_length); }
-    if (n->flags & BZAL_F_COMPRESS) { put_key(w, "compress"); json_bool(w, true); }
-    if (n->flags & BZAL_F_NULLABLE) { put_key(w, "nullable"); json_bool(w, true); }
-    if (required) { put_key(w, "required"); json_bool(w, true); }
+    if (n->flags & BZAL_F_HAS_LENGTH) { put_key(w, "length"); bzj_u64(w, n->length); }
+    if (n->max_length) { put_key(w, "max_length"); bzj_u64(w, n->max_length); }
+    if (n->flags & BZAL_F_COMPRESS) { put_key(w, "compress"); bzj_bool(w, true); }
+    if (n->flags & BZAL_F_NULLABLE) { put_key(w, "nullable"); bzj_bool(w, true); }
+    if (required) { put_key(w, "required"); bzj_bool(w, true); }
 
     if (n->type == BZON_OBJECT) {
         put_key(w, "properties");
-        json_begin_object(w);
+        bzj_begin_object(w);
         const bzal_prop *props = bzal_props(a, n);
         for (uint32_t i = 0; i < n->count; i++) {
-            json_key(w, bzal_str(a, props[i].name), bzal_str_len(a, props[i].name));
-            json_begin_object(w);
+            bzj_key(w, bzal_str(a, props[i].name), bzal_str_len(a, props[i].name));
+            bzj_begin_object(w);
             put_node_body(w, a, props[i].node, props[i].required);
-            json_end_object(w);
+            bzj_end_object(w);
         }
-        json_end_object(w);
+        bzj_end_object(w);
     } else if (n->type == BZON_ARRAY) {
         if (n->count) {
             put_key(w, "prefixItems");
-            json_begin_array(w);
+            bzj_begin_array(w);
             const uint32_t *items = bzal_u32s(a, n->list);
             for (uint32_t i = 0; i < n->count; i++) {
-                json_begin_object(w);
+                bzj_begin_object(w);
                 put_node_body(w, a, items[i], 0);
-                json_end_object(w);
+                bzj_end_object(w);
             }
-            json_end_array(w);
+            bzj_end_array(w);
         }
         put_key(w, "items");
         if (n->items) {
-            json_begin_object(w);
+            bzj_begin_object(w);
             put_node_body(w, a, n->items, 0);
-            json_end_object(w);
+            bzj_end_object(w);
         } else {
-            json_bool(w, false);
+            bzj_bool(w, false);
         }
     }
 }
@@ -504,30 +504,30 @@ bzon_status bzon_almanac_to_json(const bzon_almanac *a, bool pretty, bzon_buffer
     const bzal_block *h = bzal_header(a);
     size_t start = out->size;
     json_writer w;
-    json_writer_init(&w, out, pretty);
+    bzj_writer_init(&w, out, pretty);
 
-    json_begin_object(&w);
+    bzj_begin_object(&w);
     put_key(&w, "$schema");
-    json_string(&w, SCHEMA_URL, sizeof SCHEMA_URL - 1);
+    bzj_string(&w, SCHEMA_URL, sizeof SCHEMA_URL - 1);
     put_key(&w, "$id");
     if (h->id_string) put_str_val(&w, a, h->id_string);
-    else json_u64(&w, h->almanac_id);
+    else bzj_u64(&w, h->almanac_id);
     if (h->description) { put_key(&w, "description"); put_str_val(&w, a, h->description); }
     if (h->def_count) {
         put_key(&w, "$defs");
-        json_begin_object(&w);
+        bzj_begin_object(&w);
         const bzal_def *defs = bzal_defs(a);
         for (uint32_t i = 0; i < h->def_count; i++) {
-            json_key(&w, bzal_str(a, defs[i].name), bzal_str_len(a, defs[i].name));
-            json_begin_object(&w);
+            bzj_key(&w, bzal_str(a, defs[i].name), bzal_str_len(a, defs[i].name));
+            bzj_begin_object(&w);
             put_node_body(&w, a, defs[i].node, 0);
-            json_end_object(&w);
+            bzj_end_object(&w);
         }
-        json_end_object(&w);
+        bzj_end_object(&w);
     }
     put_node_body(&w, a, h->root, 0);   /* root node description is always 0 (see compile) */
-    json_end_object(&w);
-    json_finish(&w);
+    bzj_end_object(&w);
+    bzj_finish(&w);
 
     if (!w.ok) {
         out->size = start;

@@ -345,8 +345,8 @@ static bzon_status conv(bzon_doc *d, const json_val *j, bzon_value **out, bzon_e
     case JSON_NUMBER: {
         int64_t i;
         uint64_t u;
-        if (json_to_s64(j, &i)) v = bzon_new_int(d, i);
-        else if (json_to_u64(j, &u)) v = bzon_new_uint(d, u);
+        if (bzj_to_s64(j, &i)) v = bzon_new_int(d, i);
+        else if (bzj_to_u64(j, &u)) v = bzon_new_uint(d, u);
         else {
             double f;
             bool nomem = false;
@@ -411,12 +411,12 @@ bzon_status bzon_json_parse(const char *json, size_t len, bzon_doc *doc, bzon_va
         return BZON_E_ARG;
     }
     json_doc jd;
-    bzon_status st = json_parse(json ? json : "", len, &doc->alloc, JSON_DEFAULT_MAX_DEPTH,
+    bzon_status st = bzj_parse(json ? json : "", len, &doc->alloc, JSON_DEFAULT_MAX_DEPTH,
                                 &jd, err);
     if (st == BZON_E_NOMEM) doc->failed = true;
     if (st == BZON_OK) st = bzv_from_json(doc, jd.root, out, err);
-    if (st != BZON_OK && st != BZON_E_NOMEM) json_error_position(err, json ? json : "", len);
-    json_doc_free(&jd);
+    if (st != BZON_OK && st != BZON_E_NOMEM) bzj_error_position(err, json ? json : "", len);
+    bzj_doc_free(&jd);
     return st;
 }
 
@@ -436,42 +436,42 @@ static bzon_status write_fail(bzon_error *err, const bzon_frame *f, bzon_status 
 static bzon_status write_tree(json_writer *w, const bzon_frame *f, const bzon_value *v,
                               unsigned depth, bzon_error *err) {
     switch (v->kind) {
-    case BZON_KIND_NULL:  json_null(w); break;
-    case BZON_KIND_BOOL:  json_bool(w, v->u.b); break;
-    case BZON_KIND_INT:   json_s64(w, v->u.i); break;
-    case BZON_KIND_UINT:  json_u64(w, v->u.u); break;
+    case BZON_KIND_NULL:  bzj_null(w); break;
+    case BZON_KIND_BOOL:  bzj_bool(w, v->u.b); break;
+    case BZON_KIND_INT:   bzj_s64(w, v->u.i); break;
+    case BZON_KIND_UINT:  bzj_u64(w, v->u.u); break;
     case BZON_KIND_FLOAT: {
         double d = v->u.f;
         if (d != d || d - d != 0)
             return write_fail(err, f, BZON_E_RANGE, d != d ? "NaN has no JSON form" : "infinity has no JSON form");
         char text[32];
-        json_number(w, text, bzon_format_float(d, v->float_bits ? v->float_bits : 64u, text));
+        bzj_number(w, text, bzon_format_float(d, v->float_bits ? v->float_bits : 64u, text));
         break;
     }
-    case BZON_KIND_STRING: json_string(w, v->u.str.p, v->u.str.len); break;
-    case BZON_KIND_BLOB:   json_base64(w, v->u.str.p, v->u.str.len); break;
+    case BZON_KIND_STRING: bzj_string(w, v->u.str.p, v->u.str.len); break;
+    case BZON_KIND_BLOB:   bzj_base64(w, v->u.str.p, v->u.str.len); break;
     case BZON_KIND_ARRAY:
     case BZON_KIND_OBJECT:
         if (depth >= BZON_MAX_DEPTH_LIMIT)
             return write_fail(err, f, BZON_E_LIMIT, "nesting is too deep");
         if (v->kind == BZON_KIND_ARRAY) {
-            json_begin_array(w);
+            bzj_begin_array(w);
             for (size_t i = 0; i < v->u.arr.count; i++) {
                 bzon_frame ef = { f, NULL, i };
                 bzon_status st = write_tree(w, &ef, v->u.arr.items[i], depth + 1, err);
                 if (st != BZON_OK) return st;
             }
-            json_end_array(w);
+            bzj_end_array(w);
         } else {
-            json_begin_object(w);
+            bzj_begin_object(w);
             for (size_t i = 0; i < v->u.obj.count; i++) {
                 const bzv_member *m = &v->u.obj.m[i];
                 bzon_frame mf = { f, m->key, 0 };
-                json_key(w, m->key, m->key_len);
+                bzj_key(w, m->key, m->key_len);
                 bzon_status st = write_tree(w, &mf, m->val, depth + 1, err);
                 if (st != BZON_OK) return st;
             }
-            json_end_object(w);
+            bzj_end_object(w);
         }
         break;
     }
@@ -486,9 +486,9 @@ bzon_status bzon_json_write(const bzon_value *v, uint32_t flags, bzon_buffer *ou
     }
     size_t before = out->size;
     json_writer w;
-    json_writer_init(&w, out, (flags & BZON_JSON_PRETTY) != 0);
+    bzj_writer_init(&w, out, (flags & BZON_JSON_PRETTY) != 0);
     bzon_status st = write_tree(&w, NULL, v, 0, err);
-    json_finish(&w);
+    bzj_finish(&w);
     if (st == BZON_OK && !w.ok) st = write_fail(err, NULL, BZON_E_NOMEM, "out of memory");
     if (st != BZON_OK) out->size = before;
     return st;

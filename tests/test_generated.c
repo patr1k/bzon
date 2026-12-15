@@ -35,6 +35,13 @@ static void same_member(bzon_cursor obj, const char *key, uint16_t id) {
     if (sa == BZON_OK && sb == BZON_OK) EXPECT(a.payload == b.payload && a.size == b.size);
 }
 
+static void version(void) {
+    char want[64];
+    snprintf(want, sizeof want, "%d.%d.%d%s", BZON_VERSION_MAJOR, BZON_VERSION_MINOR,
+             BZON_VERSION_PATCH, BZON_VERSION_PRERELEASE);
+    EXPECT(strcmp(bzon_version(), want) == 0);
+}
+
 static void employees(void) {
     bzon_almanac *a = NULL;
     EXPECT(alm_employees_load(&a) == BZON_OK);

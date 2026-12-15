@@ -1,7 +1,19 @@
 cmake_minimum_required(VERSION 3.16)
 
+# include/bzon.h is the one place that holds the version.
+set(BZON_VERSION "")
+foreach(part MAJOR MINOR PATCH PRERELEASE)
+    file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/include/bzon.h line REGEX "^#define BZON_VERSION_${part} ")
+    if(NOT line MATCHES "^#define BZON_VERSION_${part} \"?([-.0-9A-Za-z]*)\"?$")
+        message(FATAL_ERROR "cannot read BZON_VERSION_${part} from include/bzon.h")
+    endif()
+    set(BZON_VERSION_${part} "${CMAKE_MATCH_1}")
+endforeach()
+set(BZON_VERSION ${BZON_VERSION_MAJOR}.${BZON_VERSION_MINOR}.${BZON_VERSION_PATCH})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS include/bzon.h)
+
 project(bzon
-    VERSION 0.1.0
+    VERSION ${BZON_VERSION}
     DESCRIPTION "BZON: compact structured data with lazy reading and binary blobs"
     LANGUAGES C)
 
@@ -11,7 +23,11 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 endif()
 
 option(BZON_BUILD_TESTS "Build the libbzon test suite" ${BZON_IS_TOP_LEVEL})
-option(BZON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${BZON_IS_TOP_LEVEL})
+set(warnings_as_errors ${BZON_IS_TOP_LEVEL})
+if(MSVC)   # /W4 is not kept clean: the warnings are for information
+    set(warnings_as_errors OFF)
+endif()
+option(BZON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${warnings_as_errors})
 option(BZON_WITH_ZLIB "Use zlib for compressed containers and values" ON)
 option(BZON_BUILD_TOOLS "Build the bzonc almanac compiler and the bzon data tool" ON)
 option(BZON_INSTALL "Generate install rules and a CMake package" ${BZON_IS_TOP_LEVEL})
@@ -29,7 +45,8 @@ endif()
 add_library(bzon_options INTERFACE)
 target_compile_features(bzon_options INTERFACE c_std_11)
 if(MSVC)
-    target_compile_options(bzon_options INTERFACE /W4)
+    target_compile_options(bzon_options INTERFACE /W4 /utf-8)
+    target_compile_definitions(bzon_options INTERFACE _CRT_SECURE_NO_WARNINGS)
     if(BZON_WARNINGS_AS_ERRORS)
         target_compile_options(bzon_options INTERFACE /WX)
     endif()
@@ -82,7 +99,7 @@ endif()
 
 include(GNUInstallDirs)
 
-add_library(bzon
+set(BZON_SOURCES
     src/almanac.c
     src/almanac_bin.c
     src/almanac_desc.c
@@ -95,18 +112,42 @@ add_library(bzon
     src/status.c
     src/util.c
     src/value.c)
-add_library(bzon::bzon ALIAS bzon)
-target_include_directories(bzon
-    PUBLIC  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(bzon PRIVATE $<BUILD_INTERFACE:bzon_options>)
-set_target_properties(bzon PROPERTIES C_EXTENSIONS OFF)
+list(TRANSFORM BZON_SOURCES PREPEND ${PROJECT_SOURCE_DIR}/)
 if(BZON_WITH_ZLIB)
     find_package(ZLIB REQUIRED)
-    target_link_libraries(bzon PRIVATE ZLIB::ZLIB)
-    # Public so that tests (and the tools) can tell which build they are testing.
-    target_compile_definitions(bzon PUBLIC BZON_HAVE_ZLIB=1)
+endif()
+
+function(bzon_configure_library target)
+    target_include_directories(${target}
+        PUBLIC  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+                $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:bzon_options>)
+    set_target_properties(${target} PROPERTIES C_EXTENSIONS OFF C_VISIBILITY_PRESET hidden)
+    if(BZON_WITH_ZLIB)
+        target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
+        # Public so that tests (and the tools) can tell which build they are testing.
+        target_compile_definitions(${target} PUBLIC BZON_HAVE_ZLIB=1)
+    endif()
+endfunction()
+
+add_library(bzon ${BZON_SOURCES})
+add_library(bzon::bzon ALIAS bzon)
+bzon_configure_library(bzon)
+# The API is stable within a major version but the ABI only within a minor one
+# (docs/API.md), so the minor version is part of the soname.
+set_target_properties(bzon PROPERTIES
+    VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+
+# The tools, tests and fuzzers also use internal functions, which a shared library
+# doesn't export: they link this static copy instead.
+get_target_property(bzon_type bzon TYPE)
+if(bzon_type STREQUAL "SHARED_LIBRARY")
+    target_compile_definitions(bzon PUBLIC BZON_SHARED PRIVATE BZON_BUILDING)
+    add_library(bzon_internal STATIC ${BZON_SOURCES})
+    bzon_configure_library(bzon_internal)
+else()
+    add_library(bzon_internal ALIAS bzon)
 endif()
 
 include(${PROJECT_SOURCE_DIR}/cmake/BzonAlmanac.cmake)
@@ -128,6 +169,7 @@ if(BZON_INSTALL)
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES include/bzon.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
     install(EXPORT bzonTargets NAMESPACE bzon:: DESTINATION ${BZON_CMAKE_DIR})
     # A static libbzon passes its zlib dependency on to the program that links it.
     if(BZON_WITH_ZLIB AND NOT BUILD_SHARED_LIBS)
@@ -138,7 +180,7 @@ if(BZON_INSTALL)
     configure_package_config_file(cmake/bzonConfig.cmake.in
         ${PROJECT_BINARY_DIR}/bzonConfig.cmake INSTALL_DESTINATION ${BZON_CMAKE_DIR})
     write_basic_package_version_file(${PROJECT_BINARY_DIR}/bzonConfigVersion.cmake
-        COMPATIBILITY SameMinorVersion)
+        COMPATIBILITY SameMajorVersion)
     install(FILES ${PROJECT_BINARY_DIR}/bzonConfig.cmake ${PROJECT_BINARY_DIR}/bzonConfigVersion.cmake
                   cmake/BzonAlmanac.cmake
             DESTINATION ${BZON_CMAKE_DIR})

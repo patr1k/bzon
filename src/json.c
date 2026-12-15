@@ -28,7 +28,7 @@ static void perr(parser *ps, bzon_status st, const unsigned char *at, const char
     if (!ps->err) return;
     size_t off = (size_t)(at - ps->start);
     unsigned long line, col;
-    json_line_col((const char *)ps->start, (size_t)(ps->end - ps->start), off, &line, &col);
+    bzj_line_col((const char *)ps->start, (size_t)(ps->end - ps->start), off, &line, &col);
     if (st == BZON_E_NOMEM)
         bzon_set_error(ps->err, st, NULL, "out of memory parsing JSON");
     else
@@ -326,7 +326,7 @@ static json_val *parse_value(parser *ps) {
     return NULL;
 }
 
-bzon_status json_parse(const char *text, size_t len, const bzon_allocator *al, unsigned max_depth,
+bzon_status bzj_parse(const char *text, size_t len, const bzon_allocator *al, unsigned max_depth,
                        json_doc *doc, bzon_error *err) {
     bzon_arena_init(&doc->arena, al);
     doc->root = NULL;
@@ -356,12 +356,12 @@ bzon_status json_parse(const char *text, size_t len, const bzon_allocator *al, u
     return BZON_OK;
 }
 
-void json_doc_free(json_doc *doc) {
+void bzj_doc_free(json_doc *doc) {
     bzon_arena_free(&doc->arena);
     doc->root = NULL;
 }
 
-const json_member *json_find(const json_val *obj, const char *key) {
+const json_member *bzj_find(const json_val *obj, const char *key) {
     if (!obj || obj->kind != JSON_OBJECT) return NULL;
     size_t n = strlen(key);
     for (size_t i = 0; i < obj->u.obj.count; i++) {
@@ -371,7 +371,7 @@ const json_member *json_find(const json_val *obj, const char *key) {
     return NULL;
 }
 
-bool json_to_u64(const json_val *v, uint64_t *out) {
+bool bzj_to_u64(const json_val *v, uint64_t *out) {
     if (v->kind != JSON_NUMBER || !v->is_integer || v->u.str.s[0] == '-') return false;
     uint64_t x = 0;
     for (const char *p = v->u.str.s; *p; p++) {
@@ -383,7 +383,7 @@ bool json_to_u64(const json_val *v, uint64_t *out) {
     return true;
 }
 
-bool json_to_s64(const json_val *v, int64_t *out) {
+bool bzj_to_s64(const json_val *v, int64_t *out) {
     if (v->kind != JSON_NUMBER || !v->is_integer) return false;
     const char *p = v->u.str.s;
     bool neg = *p == '-';
@@ -398,7 +398,7 @@ bool json_to_s64(const json_val *v, int64_t *out) {
     return true;
 }
 
-const json_val *json_pointer(const json_val *root, const char *ptr, bool *complete) {
+const json_val *bzj_pointer(const json_val *root, const char *ptr, bool *complete) {
     const json_val *v = root;
     *complete = true;
     char seg[256];
@@ -437,7 +437,7 @@ const json_val *json_pointer(const json_val *root, const char *ptr, bool *comple
     return v;
 }
 
-void json_line_col(const char *text, size_t len, size_t offset, unsigned long *line, unsigned long *col) {
+void bzj_line_col(const char *text, size_t len, size_t offset, unsigned long *line, unsigned long *col) {
     unsigned long l = 1;
     size_t line_start = 0;
     if (offset > len) offset = len;
@@ -452,7 +452,7 @@ void json_line_col(const char *text, size_t len, size_t offset, unsigned long *l
 /* Writer                                                                    */
 /* ------------------------------------------------------------------------ */
 
-void json_writer_init(json_writer *w, bzon_buffer *buf, bool pretty) {
+void bzj_writer_init(json_writer *w, bzon_buffer *buf, bool pretty) {
     memset(w, 0, sizeof *w);
     w->buf = buf;
     w->pretty = pretty;
@@ -503,10 +503,10 @@ static void end(json_writer *w, char c) {
     put(w, &c, 1);
 }
 
-void json_begin_object(json_writer *w) { begin(w, '{'); }
-void json_end_object(json_writer *w)   { end(w, '}'); }
-void json_begin_array(json_writer *w)  { begin(w, '['); }
-void json_end_array(json_writer *w)    { end(w, ']'); }
+void bzj_begin_object(json_writer *w) { begin(w, '{'); }
+void bzj_end_object(json_writer *w)   { end(w, '}'); }
+void bzj_begin_array(json_writer *w)  { begin(w, '['); }
+void bzj_end_array(json_writer *w)    { end(w, ']'); }
 
 static void put_quoted(json_writer *w, const char *s, size_t len) {
     static const char hex[] = "0123456789abcdef";
@@ -538,43 +538,43 @@ static void put_quoted(json_writer *w, const char *s, size_t len) {
     put(w, "\"", 1);
 }
 
-void json_key(json_writer *w, const char *key, size_t len) {
+void bzj_key(json_writer *w, const char *key, size_t len) {
     before_item(w);
     put_quoted(w, key, len);
     put(w, w->pretty ? ": " : ":", w->pretty ? 2 : 1);
     w->after_key = true;
 }
 
-void json_string(json_writer *w, const char *s, size_t len) {
+void bzj_string(json_writer *w, const char *s, size_t len) {
     before_item(w);
     put_quoted(w, s, len);
 }
 
-void json_u64(json_writer *w, uint64_t v) {
+void bzj_u64(json_writer *w, uint64_t v) {
     char num[24];
     int n = snprintf(num, sizeof num, "%llu", (unsigned long long)v);
     before_item(w);
     put(w, num, (size_t)n);
 }
 
-void json_s64(json_writer *w, int64_t v) {
+void bzj_s64(json_writer *w, int64_t v) {
     char num[24];
     int n = snprintf(num, sizeof num, "%lld", (long long)v);
     before_item(w);
     put(w, num, (size_t)n);
 }
 
-void json_bool(json_writer *w, bool v) {
+void bzj_bool(json_writer *w, bool v) {
     before_item(w);
     put(w, v ? "true" : "false", v ? 4 : 5);
 }
 
-void json_number(json_writer *w, const char *text, size_t len) {
+void bzj_number(json_writer *w, const char *text, size_t len) {
     before_item(w);
     put(w, text, len);
 }
 
-void json_base64(json_writer *w, const void *data, size_t len) {
+void bzj_base64(json_writer *w, const void *data, size_t len) {
     before_item(w);
     size_t n = bzon_base64_encoded_len(len);
     if (!w->ok || n > SIZE_MAX - 2 || !bzon_buf_reserve(w->buf, n + 2)) {
@@ -588,19 +588,19 @@ void json_base64(json_writer *w, const void *data, size_t len) {
     w->buf->size += n + 2;
 }
 
-void json_null(json_writer *w) {
+void bzj_null(json_writer *w) {
     before_item(w);
     put(w, "null", 4);
 }
 
-void json_finish(json_writer *w) {
+void bzj_finish(json_writer *w) {
     if (w->pretty) put(w, "\n", 1);
 }
 
-void json_error_position(bzon_error *err, const char *text, size_t len) {
+void bzj_error_position(bzon_error *err, const char *text, size_t len) {
     if (!err) return;
     unsigned long line, col;
-    json_line_col(text, len, (size_t)err->offset, &line, &col);
+    bzj_line_col(text, len, (size_t)err->offset, &line, &col);
     char msg[sizeof err->message];
     snprintf(msg, sizeof msg, "line %lu, column %lu: %s", line, col, err->message);
     memcpy(err->message, msg, sizeof msg);

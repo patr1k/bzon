@@ -70,7 +70,7 @@ static bool has_key(const bzon_cursor *obj, uint32_t id) {
         bzon_cursor v;
         bool done;
         const char *why;
-        if (rd_obj_next(obj, &pos, &prev, &prop, &v, &done, &why) != BZON_OK || done) return false;
+        if (bzr_obj_next(obj, &pos, &prev, &prop, &v, &done, &why) != BZON_OK || done) return false;
         if (prev == id) return true;
     }
 }
@@ -81,20 +81,20 @@ static bool walk_array(walker *k, const bzon_frame *f, const bzon_cursor *c, uns
                        bzon_value **out) {
     const char *why = "";
     rd_array ai;
-    if (!check(k, f, c, rd_array_info(c, &ai, &why), why)) return false;
+    if (!check(k, f, c, bzr_array_info(c, &ai, &why), why)) return false;
     bzon_value *arr = NULL;
     if (k->mode == WALK_TREE && !made(k, bzon_new_array(k->doc), &arr)) return false;
-    if (k->mode == WALK_JSON) json_begin_array(k->jw);
+    if (k->mode == WALK_JSON) bzj_begin_array(k->jw);
     for (uint64_t i = 0; i < ai.n; i++) {
         bzon_frame ef = { f, NULL, (size_t)i };
         bzon_cursor e;
         bzon_value *v = NULL;
-        if (!check(k, &ef, c, rd_array_elem(c, &ai, i, &e, &why), why) ||
+        if (!check(k, &ef, c, bzr_array_elem(c, &ai, i, &e, &why), why) ||
             !walk(k, &ef, e, depth + 1, &v))
             return false;
         if (arr && bzon_array_push(arr, v) != BZON_OK) return made(k, NULL, out);
     }
-    if (k->mode == WALK_JSON) json_end_array(k->jw);
+    if (k->mode == WALK_JSON) bzj_end_array(k->jw);
     *out = arr;
     return true;
 }
@@ -104,7 +104,7 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
     const bzon_almanac *a = k->r->a;
     bzon_value *obj = NULL;
     if (k->mode == WALK_TREE && !made(k, bzon_new_object(k->doc), &obj)) return false;
-    if (k->mode == WALK_JSON) json_begin_object(k->jw);
+    if (k->mode == WALK_JSON) bzj_begin_object(k->jw);
     uint64_t pos = 0;
     uint32_t prev = 0, required = 0;
     for (;;) {
@@ -113,7 +113,7 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
         bool done;
         const char *why = "";
         uint64_t at = pos;
-        bzon_status st = rd_obj_next(c, &pos, &prev, &prop, &v, &done, &why);
+        bzon_status st = bzr_obj_next(c, &pos, &prev, &prop, &v, &done, &why);
         if (st != BZON_OK) {
             bzon_cursor here = *c;
             here.payload = c->payload + at;   /* point the error at the key block */
@@ -122,21 +122,21 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
         if (done) break;
         const char *name = bzal_str(a, prop->name);
         bzon_frame pf = { f, name, 0 };
-        if (k->mode == WALK_JSON) json_key(k->jw, name, bzal_str_len(a, prop->name));
+        if (k->mode == WALK_JSON) bzj_key(k->jw, name, bzal_str_len(a, prop->name));
         bzon_value *val = NULL;
         if (!walk(k, &pf, v, depth + 1, &val)) return false;
         if (obj && bzon_object_set(obj, name, val) != BZON_OK) return made(k, NULL, out);
         required += prop->required ? 1u : 0u;
     }
     const bzal_node *t = cur_node(c);
-    if (required != rd_required_count(a, t)) {
+    if (required != bzr_required_count(a, t)) {
         const bzal_prop *props = bzal_props(a, t);
         for (uint32_t i = 0; i < t->count; i++)
             if (props[i].required && !has_key(c, props[i].id))
                 return wfail(k, f, c, BZON_E_FORMAT, "malformed container: missing required property \"%s\"",
                              bzal_str(a, props[i].name));
     }
-    if (k->mode == WALK_JSON) json_end_object(k->jw);
+    if (k->mode == WALK_JSON) bzj_end_object(k->jw);
     *out = obj;
     return true;
 }
@@ -150,7 +150,7 @@ static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzo
     uint64_t n, usize;
     bool compressed;
     const char *why = "";
-    if (!check(k, f, c, rd_bytes(c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), why))
+    if (!check(k, f, c, bzr_bytes(c, (bzon_type)t->type, &p, &n, &usize, &compressed, &why), why))
         return false;
 
     uint8_t *tmp = NULL;          /* inflated bytes when not building a tree */
@@ -168,7 +168,7 @@ static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzo
             dst = tmp = (uint8_t *)al->alloc(al->ctx, (size_t)usize + 1);
             if (!tmp) return made(k, NULL, out);
         }
-        bzon_status st = rd_inflate(k->r, p, n, dst, usize, &why);
+        bzon_status st = bzr_inflate(k->r, p, n, dst, usize, &why);
         if (st != BZON_OK) {
             if (tmp) k->r->alloc.free(k->r->alloc.ctx, tmp, (size_t)usize + 1);
             if (st == BZON_E_ZLIB) return wfail(k, f, c, st, "zlib stream of a value is corrupt");
@@ -181,8 +181,8 @@ static bool walk_bytes(walker *k, const bzon_frame *f, const bzon_cursor *c, bzo
     if (is_string && k->utf8 && !bzon_utf8_valid(p, (size_t)n)) {
         ok = wfail(k, f, c, BZON_E_FORMAT, "malformed container: string is not valid UTF-8");
     } else if (k->mode == WALK_JSON) {
-        if (is_string) json_string(k->jw, (const char *)p, (size_t)n);
-        else json_base64(k->jw, p, (size_t)n);
+        if (is_string) bzj_string(k->jw, (const char *)p, (size_t)n);
+        else bzj_base64(k->jw, p, (size_t)n);
     } else if (k->mode == WALK_TREE && !v) {
         ok = made(k, is_string ? bzon_new_string(k->doc, (const char *)p, (size_t)n)
                                : bzon_new_blob(k->doc, p, (size_t)n), out);
@@ -196,7 +196,7 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
     *out = NULL;
     bool tree = k->mode == WALK_TREE, json = k->mode == WALK_JSON;
     if (c.flags & CUR_NULL) {
-        if (json) json_null(k->jw);
+        if (json) bzj_null(k->jw);
         return !tree || made(k, bzon_new_null(k->doc), out);
     }
     const bzal_node *t = cur_node(&c);
@@ -205,19 +205,19 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
         bool b;
         if (bzon_cursor_bool(c, &b) != BZON_OK)
             return wfail(k, f, &c, BZON_E_FORMAT, "malformed container: invalid bool byte");
-        if (json) json_bool(k->jw, b);
+        if (json) bzj_bool(k->jw, b);
         return !tree || made(k, bzon_new_bool(k->doc, b), out);
     }
     case BZON_U8: case BZON_U16: case BZON_U32: case BZON_U64: {
         uint64_t u = 0;
         bzon_cursor_uint(c, &u);
-        if (json) json_u64(k->jw, u);
+        if (json) bzj_u64(k->jw, u);
         return !tree || made(k, bzon_new_uint(k->doc, u), out);
     }
     case BZON_S8: case BZON_S16: case BZON_S32: case BZON_S64: {
         int64_t i = 0;
         bzon_cursor_int(c, &i);
-        if (json) json_s64(k->jw, i);
+        if (json) bzj_s64(k->jw, i);
         return !tree || made(k, bzon_new_int(k->doc, i), out);
     }
     case BZON_F16: case BZON_F32: case BZON_F64: {
@@ -228,7 +228,7 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
             if (d != d || d - d != 0)
                 return wfail(k, f, &c, BZON_E_RANGE, "%s has no JSON form", d != d ? "NaN" : "infinity");
             char text[32];
-            json_number(k->jw, text, bzon_format_float(d, bits, text));
+            bzj_number(k->jw, text, bzon_format_float(d, bits, text));
         }
         if (!tree) return true;
         if (!made(k, bzon_new_float(k->doc, d), out)) return false;
@@ -240,7 +240,7 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
         if (bzon_cursor_enum(c, NULL, &name) != BZON_OK)
             return wfail(k, f, &c, BZON_E_FORMAT, "malformed container: enum index out of range");
         size_t len = strlen(name);
-        if (json) json_string(k->jw, name, len);
+        if (json) bzj_string(k->jw, name, len);
         return !tree || made(k, bzon_new_string(k->doc, name, len), out);
     }
     case BZON_STRING:
@@ -262,7 +262,7 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
 /* Entry points                                                              */
 /* ------------------------------------------------------------------------ */
 
-bzon_status rd_validate(bzon_cursor c, bzon_error *err) {
+bzon_status bzr_validate(bzon_cursor c, bzon_error *err) {
     walker k = { c.reader, WALK_CHECK, NULL, NULL, err, BZON_OK, c.reader->validate_utf8, 0 };
     bzon_value *v;
     walk(&k, NULL, c, 0, &v);
@@ -337,11 +337,11 @@ bzon_status bzon_decode_json(const bzon_almanac *a, const void *data, size_t siz
     if (st != BZON_OK) return st;
     size_t before = out->size;
     json_writer jw;
-    json_writer_init(&jw, out, (json_flags & BZON_JSON_PRETTY) != 0);
+    bzj_writer_init(&jw, out, (json_flags & BZON_JSON_PRETTY) != 0);
     walker k = { r, WALK_JSON, NULL, &jw, err, BZON_OK, utf8, 0 };
     bzon_value *unused;
     walk(&k, NULL, r->root, 0, &unused);
-    json_finish(&jw);
+    bzj_finish(&jw);
     bzon_reader_close(r);
     if (k.status == BZON_OK && !jw.ok) {
         k.status = BZON_E_NOMEM;

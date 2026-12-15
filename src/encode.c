@@ -281,7 +281,7 @@ static bool compress_value(enc *c, const frame *f, const bzal_node *t, const bzo
         bzon_base64_decode(v->u.str.p, v->u.str.len, tmp);
         src = tmp;
     }
-    bzon_status st = bz_deflate(src, len, c->level, len - 6, z);
+    bzon_status st = bzz_deflate(src, len, c->level, len - 6, z);
     if (tmp) c->al->free(c->al->ctx, tmp, len);
     if (st == BZON_E_LIMIT) return true;   /* incompressible: store it */
     if (st != BZON_OK) return fail(c, f, st, st == BZON_E_NOMEM ? "out of memory" : "deflate failed");
@@ -624,7 +624,7 @@ static bzon_status encode_all(enc *c, const bzon_value *root, bool z, bzon_buffe
         put_header(c, true, false);
         put(c, data, w);
         out->size += c->pos;
-        bzon_status st = bz_deflate(tmp, (size_t)data, c->level, 0, out);
+        bzon_status st = bzz_deflate(tmp, (size_t)data, c->level, 0, out);
         c->al->free(c->al->ctx, tmp, (size_t)data);
         if (st != BZON_OK) {
             out->size = before;
@@ -653,7 +653,7 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
         return BZON_E_ARG;
     }
     bool z = (o.flags & BZON_ENC_COMPRESS) != 0;
-    if (z && !bz_have_zlib()) {
+    if (z && !bzz_have_zlib()) {
         bzon_set_error(err, BZON_E_UNSUPPORTED, NULL, "this build has no zlib: cannot compress");
         return BZON_E_UNSUPPORTED;
     }
@@ -678,7 +678,7 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
     c.al = al;
     c.level = o.level;
     /* Compressing values inside a compressed container rarely helps (SPEC §6.3). */
-    c.value_z = bz_have_zlib() && !z && !(o.flags & BZON_ENC_NO_VALUE_COMPRESSION);
+    c.value_z = bzz_have_zlib() && !z && !(o.flags & BZON_ENC_NO_VALUE_COMPRESSION);
     bzon_status st = encode_all(&c, root, z, out);
     for (size_t i = 0; i < c.zn; i++) bzon_buffer_free(&c.zv[i]);
     if (c.zv) al->free(al->ctx, c.zv, c.zcap * sizeof *c.zv);
@@ -700,7 +700,7 @@ bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len
     if (!json) json = "";
 
     json_doc jd;
-    bzon_status st = json_parse(json, len, al, JSON_DEFAULT_MAX_DEPTH, &jd, err);
+    bzon_status st = bzj_parse(json, len, al, JSON_DEFAULT_MAX_DEPTH, &jd, err);
     if (st == BZON_OK) {
         bzon_doc *doc = bzon_doc_new(al);
         bzon_value *root = NULL;
@@ -715,17 +715,17 @@ bzon_status bzon_encode_json(const bzon_almanac *a, const char *json, size_t len
             if ((st == BZON_E_TYPE || st == BZON_E_RANGE || st == BZON_E_LIMIT) && err) {
                 /* Tree paths mirror the JSON document: find the offending value. */
                 bool complete;
-                const json_val *at = json_pointer(jd.root, err->path, &complete);
+                const json_val *at = bzj_pointer(jd.root, err->path, &complete);
                 err->offset = at ? at->offset : 0;
-                json_error_position(err, json, len);
+                bzj_error_position(err, json, len);
             }
         } else if (st != BZON_E_NOMEM) {
-            json_error_position(err, json, len);
+            bzj_error_position(err, json, len);
         }
         bzon_doc_free(doc);
     } else if (st != BZON_E_NOMEM) {
-        json_error_position(err, json, len);
+        bzj_error_position(err, json, len);
     }
-    json_doc_free(&jd);
+    bzj_doc_free(&jd);
     return st;
 }

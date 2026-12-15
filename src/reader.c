@@ -17,7 +17,7 @@ static bzon_status bad(const char **why, const char *what) {
 /* Primitives                                                                */
 /* ------------------------------------------------------------------------ */
 
-bzon_status rd_value(const bzon_reader *r, const bzal_node *n, const uint8_t *p, const uint8_t *end,
+bzon_status bzr_value(const bzon_reader *r, const bzal_node *n, const uint8_t *p, const uint8_t *end,
                      bool framed, bzon_cursor *out, const uint8_t **next, const char **why) {
     const bzal_node *t = bzal_resolve(r->a, n);
     out->reader = r;
@@ -77,7 +77,7 @@ static bool packed_offset(const bzon_almanac *a, const bzal_node *t, uint64_t i,
     return true;
 }
 
-bzon_status rd_array_info(const bzon_cursor *c, rd_array *ai, const char **why) {
+bzon_status bzr_array_info(const bzon_cursor *c, rd_array *ai, const char **why) {
     const bzal_node *t = cur_node(c);
     unsigned w = c->reader->w;
     const uint8_t *p = c->payload;
@@ -111,7 +111,7 @@ bzon_status rd_array_info(const bzon_cursor *c, rd_array *ai, const char **why) 
     return BZON_OK;
 }
 
-bzon_status rd_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i, bzon_cursor *out,
+bzon_status bzr_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i, bzon_cursor *out,
                           const char **why) {
     if (i >= ai->n) return BZON_E_RANGE;
     const bzon_reader *r = c->reader;
@@ -133,10 +133,10 @@ bzon_status rd_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i, 
     uint64_t stop = bzon_get_le(ai->table + i * w, w);
     if (start > stop || stop > ai->region_size) return bad(why, "offset table is not non-decreasing");
     const uint8_t *next;
-    return rd_value(r, n, ai->region + start, ai->region + stop, false, out, &next, why);
+    return bzr_value(r, n, ai->region + start, ai->region + stop, false, out, &next, why);
 }
 
-bzon_status rd_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, const bzal_prop **prop,
+bzon_status bzr_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, const bzal_prop **prop,
                         bzon_cursor *val, bool *done, const char **why) {
     const bzon_reader *r = c->reader;
     const bzal_node *t = cur_node(c);
@@ -151,7 +151,7 @@ bzon_status rd_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, con
     if (id <= *prev) return bad(why, "key blocks are out of order or repeated");
     const bzal_prop *pr = (const bzal_prop *)(const void *)(r->a->block + k->prop);
     const uint8_t *next;
-    bzon_status st = rd_value(r, bzal_node_at(r->a, pr->node), c->payload + *pos + r->iw,
+    bzon_status st = bzr_value(r, bzal_node_at(r->a, pr->node), c->payload + *pos + r->iw,
                               c->payload + c->size, true, val, &next, why);
     if (st != BZON_OK) return st;
     *pos = (uint64_t)(next - c->payload);
@@ -160,7 +160,7 @@ bzon_status rd_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, con
     return BZON_OK;
 }
 
-bzon_status rd_bytes(const bzon_cursor *c, bzon_type type, const uint8_t **data, uint64_t *len,
+bzon_status bzr_bytes(const bzon_cursor *c, bzon_type type, const uint8_t **data, uint64_t *len,
                      uint64_t *usize, bool *compressed, const char **why) {
     const bzal_node *t = cur_node(c);
     if ((c->flags & CUR_NULL) || t->type != type) return BZON_E_TYPE;
@@ -190,13 +190,13 @@ bzon_status rd_bytes(const bzon_cursor *c, bzon_type type, const uint8_t **data,
     return BZON_OK;
 }
 
-bzon_status rd_inflate(const bzon_reader *r, const uint8_t *src, uint64_t len, uint8_t *dst,
+bzon_status bzr_inflate(const bzon_reader *r, const uint8_t *src, uint64_t len, uint8_t *dst,
                        uint64_t usize, const char **why) {
     if (usize > r->max_usize) return BZON_E_LIMIT;
-    return bz_inflate(src, (size_t)len, dst, (size_t)usize, &r->alloc, why);
+    return bzz_inflate(src, (size_t)len, dst, (size_t)usize, &r->alloc, why);
 }
 
-uint32_t rd_required_count(const bzon_almanac *a, const bzal_node *t) {
+uint32_t bzr_required_count(const bzon_almanac *a, const bzal_node *t) {
     const bzal_prop *p = bzal_props(a, t);
     uint32_t n = 0;
     for (uint32_t k = 0; k < t->count; k++) n += p[k].required ? 1u : 0u;
@@ -266,7 +266,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     }
     if (iw != bzon_almanac_id_width(a))
         return open_fail(err, BZON_E_ALMANAC_MISMATCH, 5, "identifier width does not match the almanac");
-    if (z && !bz_have_zlib())
+    if (z && !bzz_have_zlib())
         return open_fail(err, BZON_E_UNSUPPORTED, 5, "compressed container, but this build has no zlib");
 
     size_t dsize = size - BZON_HEADER_SIZE;
@@ -284,7 +284,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
         if (!owned) return open_fail(err, BZON_E_NOMEM, 0, "out of memory");
         memcpy(owned, b, BZON_HEADER_SIZE);
         const char *zwhy = "";
-        bzon_status zs = bz_inflate(b + BZON_HEADER_SIZE + w, dsize - w, owned + BZON_HEADER_SIZE, (size_t)usize,
+        bzon_status zs = bzz_inflate(b + BZON_HEADER_SIZE + w, dsize - w, owned + BZON_HEADER_SIZE, (size_t)usize,
                                     al, &zwhy);
         if (zs != BZON_OK) {
             al->free(al->ctx, owned, owned_size);
@@ -323,7 +323,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
         return open_fail2(owned, owned_size, al, err, BZON_E_FORMAT, BZON_HEADER_SIZE, "root identifier is not 0");
     const char *why = "malformed root value";
     const uint8_t *next;
-    bzon_status st = rd_value(&tmp, bzal_node_at(a, bzal_header(a)->root), tmp.data + iw,
+    bzon_status st = bzr_value(&tmp, bzal_node_at(a, bzal_header(a)->root), tmp.data + iw,
                               tmp.data + dsize, true, &tmp.root, &next, &why);
     if (st != BZON_OK) return open_fail2(owned, owned_size, al, err, st, BZON_HEADER_SIZE + iw, why);
     if (next != tmp.data + dsize)
@@ -334,7 +334,7 @@ bzon_status bzon_reader_open(const bzon_almanac *a, const void *data, size_t siz
     *r = tmp;
     r->root.reader = r;
     if (o.validate) {
-        st = rd_validate(r->root, err);
+        st = bzr_validate(r->root, err);
         if (st != BZON_OK) {
             bzon_reader_close(r);
             return st;
@@ -389,7 +389,7 @@ static bzon_status key_by_id(const bzon_cursor *obj, uint32_t id, bzon_cursor *o
         bzon_cursor v;
         bool done;
         const char *why;
-        bzon_status st = rd_obj_next(obj, &pos, &prev, &prop, &v, &done, &why);
+        bzon_status st = bzr_obj_next(obj, &pos, &prev, &prop, &v, &done, &why);
         if (st != BZON_OK) return st;
         if (done || prev > id) return BZON_E_NOT_FOUND;
         if (prev == id) {
@@ -424,14 +424,14 @@ bzon_status bzon_cursor_index(bzon_cursor arr, uint64_t index, bzon_cursor *out)
     if (st != BZON_OK) return st;
     rd_array ai;
     const char *why;
-    st = rd_array_info(&arr, &ai, &why);
-    return st == BZON_OK ? rd_array_elem(&arr, &ai, index, out, &why) : st;
+    st = bzr_array_info(&arr, &ai, &why);
+    return st == BZON_OK ? bzr_array_elem(&arr, &ai, index, out, &why) : st;
 }
 
 uint64_t bzon_cursor_count(bzon_cursor arr) {
     rd_array ai;
     const char *why;
-    if (want(&arr, BZON_ARRAY) != BZON_OK || rd_array_info(&arr, &ai, &why) != BZON_OK) return 0;
+    if (want(&arr, BZON_ARRAY) != BZON_OK || bzr_array_info(&arr, &ai, &why) != BZON_OK) return 0;
     return ai.n;
 }
 
@@ -590,7 +590,7 @@ static bzon_status bytes_of(const bzon_cursor *c, bzon_type type, const void **d
     uint64_t n, usize;
     bool compressed;
     const char *why;
-    bzon_status st = rd_bytes(c, type, &p, &n, &usize, &compressed, &why);
+    bzon_status st = bzr_bytes(c, type, &p, &n, &usize, &compressed, &why);
     if (st != BZON_OK) return st;
     if (compressed) return BZON_E_COMPRESSED;
     if (data) *data = p;
@@ -613,7 +613,7 @@ static bzon_status any_bytes(const bzon_cursor *c, const uint8_t **p, uint64_t *
     const char *why;
     bzon_type type = (bzon_type)cur_node(c)->type;
     if (type != BZON_STRING && type != BZON_BLOB) return BZON_E_TYPE;
-    return rd_bytes(c, type, p, n, usize, compressed, &why);
+    return bzr_bytes(c, type, p, n, usize, compressed, &why);
 }
 
 bool bzon_cursor_is_compressed(bzon_cursor c) {
@@ -640,7 +640,7 @@ bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size) {
     if (st != BZON_OK) return st;
     if (dst_size < usize || (!dst && usize)) return BZON_E_ARG;
     const char *why;
-    if (compressed) return rd_inflate(c.reader, p, n, (uint8_t *)dst, usize, &why);
+    if (compressed) return bzr_inflate(c.reader, p, n, (uint8_t *)dst, usize, &why);
     if (n) memcpy(dst, p, (size_t)n);
     return BZON_OK;
 }
@@ -660,7 +660,7 @@ bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len) {
         void *m = al->alloc(al->ctx, (size_t)usize);
         if (!m) return BZON_E_NOMEM;
         const char *why;
-        st = compressed ? rd_inflate(c.reader, p, n, (uint8_t *)m, usize, &why) : BZON_OK;
+        st = compressed ? bzr_inflate(c.reader, p, n, (uint8_t *)m, usize, &why) : BZON_OK;
         if (st != BZON_OK) {
             al->free(al->ctx, m, (size_t)usize);
             return st;
@@ -696,9 +696,9 @@ bool bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor *value) {
     bzon_cursor v;
     if (cur_node(c)->type == BZON_ARRAY) {
         rd_array ai;
-        bzon_status st = rd_array_info(c, &ai, &why);
+        bzon_status st = bzr_array_info(c, &ai, &why);
         if (st == BZON_OK && it->index >= ai.n) return false;
-        if (st == BZON_OK) st = rd_array_elem(c, &ai, it->index, &v, &why);
+        if (st == BZON_OK) st = bzr_array_elem(c, &ai, it->index, &v, &why);
         if (st != BZON_OK) { it->status = st; return false; }
         it->index++;
         if (key) *key = NULL;
@@ -706,7 +706,7 @@ bool bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor *value) {
         const bzal_prop *prop;
         bool done;
         uint32_t prev = (uint32_t)it->index;
-        bzon_status st = rd_obj_next(c, &it->pos, &prev, &prop, &v, &done, &why);
+        bzon_status st = bzr_obj_next(c, &it->pos, &prev, &prop, &v, &done, &why);
         if (st != BZON_OK) { it->status = st; return false; }
         if (done) return false;
         it->index = prev;
