@@ -13,10 +13,11 @@ endif()
 option(BZON_BUILD_TESTS "Build the libbzon test suite" ${BZON_IS_TOP_LEVEL})
 option(BZON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${BZON_IS_TOP_LEVEL})
 option(BZON_WITH_ZLIB "Use zlib for compressed containers and values" ON)
-option(BZON_BUILD_TOOLS "Build the bzonc almanac compiler" ON)
+option(BZON_BUILD_TOOLS "Build the bzonc almanac compiler and the bzon data tool" ON)
 option(BZON_INSTALL "Generate install rules and a CMake package" ${BZON_IS_TOP_LEVEL})
 set(BZON_BZONC_EXECUTABLE "" CACHE FILEPATH
     "bzonc to run in bzon_add_almanac (for cross builds: one built for the host)")
+option(BZON_BUILD_FUZZERS "Instrument the library for fuzzing (libFuzzer, or the built-in driver)" OFF)
 option(BZON_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 if(BZON_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -48,6 +49,35 @@ if(BZON_SANITIZE AND NOT MSVC)
     target_link_options(bzon_sanitize INTERFACE -fsanitize=address,undefined)
 endif()
 target_link_libraries(bzon_options INTERFACE bzon_sanitize)
+
+# Fuzzing engine: libFuzzer if the compiler has it, else fuzz/driver.c. With
+# BZON_BUILD_FUZZERS, everything built with bzon_options gets coverage instrumentation.
+set(BZON_FUZZ_ENGINE driver)
+if(BZON_BUILD_FUZZERS)
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_FLAGS -fsanitize=fuzzer)
+    check_c_source_compiles("#include <stddef.h>
+        int LLVMFuzzerTestOneInput(const unsigned char *d, size_t n) { (void)d; (void)n; return 0; }"
+        BZON_HAVE_LIBFUZZER)
+    unset(CMAKE_REQUIRED_FLAGS)
+    # The coverage callbacks live in fuzz/driver.c, so the check defines its own.
+    set(CMAKE_REQUIRED_FLAGS -fsanitize-coverage=trace-pc-guard)
+    check_c_source_compiles("#include <stdint.h>
+        void __sanitizer_cov_trace_pc_guard_init(uint32_t *a, uint32_t *b) { (void)a; (void)b; }
+        void __sanitizer_cov_trace_pc_guard(uint32_t *g) { (void)g; }
+        int main(void) { return 0; }"
+        BZON_HAVE_TRACE_PC_GUARD)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(BZON_HAVE_LIBFUZZER)
+        set(BZON_FUZZ_ENGINE libfuzzer)
+        target_compile_options(bzon_options INTERFACE -fsanitize=fuzzer-no-link)
+    elseif(BZON_HAVE_TRACE_PC_GUARD)
+        target_compile_options(bzon_options INTERFACE -fsanitize-coverage=trace-pc-guard)
+    else()
+        message(WARNING "no libFuzzer or coverage instrumentation: fuzzers will mutate blindly")
+    endif()
+    message(STATUS "bzon fuzzing engine: ${BZON_FUZZ_ENGINE}")
+endif()
 
 include(GNUInstallDirs)
 
@@ -90,6 +120,7 @@ if(BZON_INSTALL)
     set(install_targets bzon)
     if(BZON_BUILD_TOOLS)
         list(APPEND install_targets bzonc)
+        install(TARGETS bzon_tool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
     install(TARGETS ${install_targets} EXPORT bzonTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -115,4 +146,11 @@ endif()
 if(BZON_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# The fuzz targets need bzonc (for their embedded almanacs) and a POSIX system.
+if((BZON_BUILD_FUZZERS OR BZON_BUILD_TESTS) AND BZON_BUILD_TOOLS AND NOT WIN32)
+    add_subdirectory(fuzz)
+elseif(BZON_BUILD_FUZZERS)
+    message(FATAL_ERROR "BZON_BUILD_FUZZERS needs BZON_BUILD_TOOLS and a POSIX system")
 endif()

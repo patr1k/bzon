@@ -577,7 +577,17 @@ bzon inspect  -a almanac.json in.bzon         # dump header and block structure 
 bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating compressed values
 ```
 
-`-a` accepts either a JSON almanac or a `.bzal` file.
+`-a` accepts either a JSON almanac or a `.bzal` file. `-` reads stdin or writes stdout.
+
+- **Exit codes:** 0 success, 1 invalid input, 2 usage error.
+- **`encode`** writes only on success. It takes `-z`/`--compress`, `--level N`, `--no-checksum`, `--no-value-compression` and `--ignore-unknown`. Errors point into the JSON as `file:line:column: error: message (at /path)`.
+- **`decode`** and **`validate`** report errors in containers as `file: error: message (at /path, byte N)`. Offsets in a compressed container count in its inflated layout. `--utf8` also checks strings.
+- **`get`** reads lazily: only the path and the subtree it selects are checked. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
+- **`inspect`** decodes the header by hand, so it can describe broken files. It checks the CRC-32 trailer, then lists every value as `offset size path value`:
+  - the offset is where the value's payload starts;
+  - the value shows key ids, the array layout, and the stored versus inflated size of compressed values;
+  - `--depth N` limits nesting, and `--items N` limits elements per array (default 10).
+  - It ends with the result of full validation.
 
 ## Build and layout
 
@@ -588,7 +598,8 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
     - `BZON_ENC_COMPRESS` fails the same way;
     - `compress` fields are written raw (tag `0x00`), which is still valid;
     - CRC-32 keeps working, because the library has its own implementation. (Bundling miniz as an alternative for console targets can come later.)
-  - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`, `BZON_BUILD_FUZZERS` (fuzzers need clang/libFuzzer).
+  - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`.
+  - `BZON_BUILD_FUZZERS` (default `OFF`) instruments the build for fuzzing. It uses libFuzzer when the compiler has it, and otherwise the coverage-guided driver in `fuzz/` (clang's `trace-pc-guard`). Test builds always build the fuzz targets and run them briefly over a seed corpus. Fuzzing needs a POSIX system.
   - `BZON_INSTALL` (default `ON` for a top-level build): install rules and a CMake package (`find_package(bzon)` gives `bzon::bzon`, `bzon::bzonc` and `bzon_add_almanac`).
   - When cross-compiling a game, build `bzonc` for the host and point `bzon_add_almanac` at it with `BZON_BZONC_EXECUTABLE`.
 
@@ -600,16 +611,18 @@ src/
   almanac_json.c JSON <-> almanac
   encode.c       tree → container (size pass + write pass)
   reader.c       header, inflate, cursor navigation, skipping
-  validate.c     full structural validation (SPEC §10)
-  decode.c       container → tree (built on reader.c)
+  decode.c       one walker for full validation (SPEC §10), container → tree and container → JSON
   value.c        doc arena and value tree
   json.c         JSON parser/writer (order-preserving, exact ints, shortest floats)
   util.c         f16 conversion, FNV-1a, CRC-32, base64, little-endian helpers
 tools/bzonc.c    almanac compiler (bzal / header / json emitters)
 tools/bzon.c     data tool
+tools/common.c   helpers shared by the tools
 cmake/BzonAlmanac.cmake   bzon_add_almanac()
 tests/           unit tests, golden files, round-trip tests over samples/
-fuzz/            libFuzzer targets: reader, decode, almanac_from_json, json_parse
+fuzz/            fuzz targets (decode, reader, encode, almanac_json, bzal, json_parse), a seed
+                 corpus generator, and a coverage-guided driver for compilers without libFuzzer;
+                 see fuzz/README.md
 ```
 
 ## Implementation milestones

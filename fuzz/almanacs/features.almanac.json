@@ -1,0 +1,50 @@
+{
+  "$id": "fuzz/features",
+  "description": "Every type and layout, for the fuzzers",
+  "$defs": {
+    "vec3":  { "type": "array", "items": { "type": "f32" }, "length": 3 },
+    "color": { "enum": ["red", "green", "blue"] },
+    "tree": {
+      "type": "object",
+      "properties": {
+        "v":    { "type": "s32", "required": true },
+        "kids": { "type": "array", "items": { "$ref": "#/$defs/tree" } },
+        "next": { "$ref": "#/$defs/tree", "nullable": true }
+      }
+    }
+  },
+  "type": "object",
+  "properties": {
+    "b":     { "type": "bool" },
+    "u8":    { "type": "u8" },
+    "s8":    { "type": "s8" },
+    "u16":   { "type": "u16" },
+    "s16":   { "type": "s16" },
+    "u32":   { "type": "u32" },
+    "s32":   { "type": "s32" },
+    "u64":   { "type": "u64" },
+    "s64":   { "type": "s64" },
+    "h":     { "type": "f16" },
+    "f":     { "type": "f32" },
+    "d":     { "type": "f64", "nullable": true },
+    "color": { "$ref": "#/$defs/color" },
+    "maybe": { "$ref": "#/$defs/color", "nullable": true },
+    "text":  { "type": "string", "compress": true },
+    "code":  { "type": "string", "length": 4 },
+    "zcode": { "type": "string", "length": 20, "compress": true },
+    "data":  { "type": "blob", "compress": true, "nullable": true },
+    "raw":   { "type": "blob" },
+    "pos":   { "$ref": "#/$defs/vec3", "required": true },
+    "path":  { "type": "array", "items": { "$ref": "#/$defs/vec3" } },
+    "tuple": { "type": "array", "items": false,
+               "prefixItems": [ { "type": "u8" }, { "type": "string" }, { "type": "bool", "nullable": true } ] },
+    "head":  { "type": "array", "prefixItems": [ { "type": "u16" }, { "type": "u16" } ],
+               "items": { "type": "string", "nullable": true } },
+    "grid":  { "type": "array", "items": { "type": "array", "items": { "type": "u8" }, "length": 2 } },
+    "names": { "type": "array", "items": { "type": "string", "nullable": true } },
+    "blobs": { "type": "array", "items": { "type": "blob", "compress": true } },
+    "tree":  { "$ref": "#/$defs/tree" },
+    "empty": { "type": "object", "properties": {} },
+    "opt":   { "type": "object", "nullable": true, "properties": { "x": { "type": "u8", "required": true } } }
+  }
+}

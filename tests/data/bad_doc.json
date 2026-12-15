@@ -1,0 +1,4 @@
+[
+  { "employee": { "id": "E1", "name": "A", "position": "B",
+                  "department": { "id": "D", "name": 42 } } }
+]

@@ -1,7 +1,17 @@
+add_library(bzon_tools_common STATIC common.c)
+target_link_libraries(bzon_tools_common PUBLIC bzon PRIVATE $<BUILD_INTERFACE:bzon_options>)
+target_compile_definitions(bzon_tools_common PUBLIC BZON_TOOLS_VERSION="${PROJECT_VERSION}")
+set_target_properties(bzon_tools_common PROPERTIES C_EXTENSIONS OFF)
+
+# Both tools use the library's internal headers: bzonc names keys from the compiled
+# block layout, and `bzon inspect` shows a container's structure with offsets.
+# The data tool's target is bzon_tool (the library is `bzon`); its program is `bzon`.
 add_executable(bzonc bzonc.c)
+add_executable(bzon_tool bzon.c)
+set_target_properties(bzon_tool PROPERTIES OUTPUT_NAME bzon)
+foreach(tool bzonc bzon_tool)
+    target_include_directories(${tool} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(${tool} PRIVATE bzon_tools_common bzon $<BUILD_INTERFACE:bzon_options>)
+    set_target_properties(${tool} PROPERTIES C_EXTENSIONS OFF)
+endforeach()
 add_executable(bzon::bzonc ALIAS bzonc)
-# The compiler names keys and enums from the compiled block layout (src/almanac.h).
-target_include_directories(bzonc PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(bzonc PRIVATE bzon $<BUILD_INTERFACE:bzon_options>)
-target_compile_definitions(bzonc PRIVATE BZONC_VERSION="${PROJECT_VERSION}")
-set_target_properties(bzonc PROPERTIES C_EXTENSIONS OFF)

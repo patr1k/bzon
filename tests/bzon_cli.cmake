@@ -1,0 +1,110 @@
+# Command-line behaviour of bzon: -DBZON=... -DBZONC=... -DEDIT=<bytes_edit> -DSRC=... -DWORK=...
+# -DZLIB=ON|OFF (whether this build has zlib)
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+set(A "${SRC}/samples/employees.almanac.json")
+set(J "${SRC}/samples/employees.json")
+
+# run(<exit code> <stdout regex> <stderr regex> args...)
+function(run code out_re err_re)
+    execute_process(COMMAND "${BZON}" ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT rc STREQUAL code)
+        message(FATAL_ERROR "bzon ${ARGN}: exit ${rc}, expected ${code}\nstdout: ${out}\nstderr: ${err}")
+    endif()
+    if(NOT out MATCHES "${out_re}")
+        message(FATAL_ERROR "bzon ${ARGN}: stdout does not match '${out_re}':\n${out}")
+    endif()
+    if(NOT err MATCHES "${err_re}")
+        message(FATAL_ERROR "bzon ${ARGN}: stderr does not match '${err_re}':\n${err}")
+    endif()
+endfunction()
+
+function(same a b)
+    file(READ "${a}" x HEX)
+    file(READ "${b}" y HEX)
+    if(NOT x STREQUAL y)
+        message(FATAL_ERROR "${a} and ${b} differ")
+    endif()
+endfunction()
+
+function(edit)
+    execute_process(COMMAND "${EDIT}" ${ARGN} RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "bytes_edit ${ARGN} failed")
+    endif()
+endfunction()
+
+# Round trips: JSON -> BZON -> JSON -> BZON gives the same bytes, plain and compressed.
+run(0 "^$" "^$" encode -a "${A}" "${J}" -o "${WORK}/e.bzon")
+run(0 "^$" "^$" decode -a "${A}" "${WORK}/e.bzon" -o "${WORK}/e.json")
+run(0 "^$" "^$" encode -a "${A}" "${WORK}/e.json" -o "${WORK}/e2.bzon")
+same("${WORK}/e.bzon" "${WORK}/e2.bzon")
+run(0 "^$" "^$" decode -a "${A}" "${WORK}/e.bzon" -o "${WORK}/pretty.json" --pretty)
+run(0 "^$" "^$" encode -a "${A}" "${WORK}/pretty.json" -o "${WORK}/e3.bzon")
+same("${WORK}/e.bzon" "${WORK}/e3.bzon")
+if(ZLIB)
+    run(0 "^$" "^$" encode -a "${A}" "${J}" -o "${WORK}/z.bzon" -z --level 9)
+    run(0 "^$" "^$" decode -a "${A}" "${WORK}/z.bzon" -o "${WORK}/z.json")
+    same("${WORK}/e.json" "${WORK}/z.json")
+    run(0 "valid \\(" "^$" validate -a "${A}" "${WORK}/z.bzon" --utf8)
+else()
+    run(1 "^$" "employees\\.json: error: this build has no zlib" encode -a "${A}" "${J}" -o "${WORK}/z.bzon" -z)
+    file(COPY_FILE "${WORK}/e.bzon" "${WORK}/z.bzon")
+endif()
+
+# stdin and stdout; a .bzal almanac works like the JSON one.
+execute_process(COMMAND "${BZON}" decode -a "${A}" - INPUT_FILE "${WORK}/e.bzon"
+                OUTPUT_FILE "${WORK}/stdin.json" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "decode from stdin failed")
+endif()
+same("${WORK}/e.json" "${WORK}/stdin.json")
+execute_process(COMMAND "${BZONC}" "${A}" -o "${WORK}/e.bzal" RESULT_VARIABLE rc)
+run(0 "^$" "^$" decode -a "${WORK}/e.bzal" "${WORK}/e.bzon" -o "${WORK}/bzal.json")
+same("${WORK}/e.json" "${WORK}/bzal.json")
+
+# get
+run(0 "^\"Jodi Reyes\"\n$" "^$" get -a "${A}" "${WORK}/e.bzon" /0/employee/name)
+run(0 "^Jodi Reyes$" "^$" get -a "${A}" "${WORK}/z.bzon" /0/employee/name --raw)
+run(0 "^\"In Progress\"\n$" "^$" get -a "${A}" "${WORK}/e.bzon" /0/employee/projects/0/tasks/0/status)
+run(0 "^{\n  \"id\": \"D086\",\n" "^$" get -a "${A}" "${WORK}/e.bzon" /0/employee/department --pretty)
+run(1 "^$" "/0/nope: no such value" get -a "${A}" "${WORK}/e.bzon" /0/nope)
+run(1 "^$" "/99: no such value" get -a "${A}" "${WORK}/e.bzon" /99)
+run(2 "^$" "--raw needs a string or blob" get -a "${A}" "${WORK}/e.bzon" /0 --raw)
+
+# inspect
+run(0 "header     version 0, almanac 0x2abb, flags 0x10: W=2 I=1, CRC-32\nchecksum   0x[0-9a-f]+ \\(matches\\).*\n +38 +10  /0/employee/name +string, 10 bytes \"Jodi Reyes\" \\(key 3\\)\n.*\\.\\.\\. 4 more elements\n\nvalid\n$"
+    "^$" inspect -a "${A}" "${WORK}/e.bzon" --items 2)
+if(ZLIB)
+    run(0 "zlib stream of [0-9]+ bytes, inflating to 2430" "^$" inspect -a "${A}" "${WORK}/z.bzon" --depth 0)
+endif()
+
+# Corruption: a CRC mismatch; and, without a checksum, a bad length found by validation.
+file(COPY_FILE "${WORK}/e.bzon" "${WORK}/bad.bzon")
+edit("${WORK}/bad.bzon" set 40 0x41)
+run(1 "^$" "CRC-32 does not match" validate -a "${A}" "${WORK}/bad.bzon")
+run(1 "does NOT match" "" inspect -a "${A}" "${WORK}/bad.bzon")
+run(0 "^$" "^$" encode -a "${A}" "${J}" -o "${WORK}/nocrc.bzon" --no-checksum)
+edit("${WORK}/nocrc.bzon" set 36 0xff)
+run(1 "^$" "malformed container: .* \\(at /0/employee, byte [0-9]+\\)" validate -a "${A}" "${WORK}/nocrc.bzon")
+run(1 "^$" "malformed container" decode -a "${A}" "${WORK}/nocrc.bzon")
+run(1 "\ninvalid: malformed container" "" inspect -a "${A}" "${WORK}/nocrc.bzon")
+edit("${WORK}/nocrc.bzon" truncate 3)
+run(1 "^$" "shorter than its header" validate -a "${A}" "${WORK}/nocrc.bzon")
+run(1 "^$" "almanac" validate -a "${SRC}/samples/bios.almanac.json" "${WORK}/e.bzon")
+
+# Encoding errors point into the JSON.
+run(1 "^$" "bad_doc\\.json:3:54: error: expected string, got integer \\(at /0/employee/department/name\\)"
+    encode -a "${A}" "${SRC}/tests/data/bad_doc.json" -o "${WORK}/x.bzon")
+if(EXISTS "${WORK}/x.bzon")
+    message(FATAL_ERROR "output written despite the error")
+endif()
+
+# Usage errors.
+run(2 "" "unknown command frob" frob)
+run(2 "" "needs -a ALMANAC" decode "${WORK}/e.bzon")
+run(2 "" "encode needs -o FILE" encode -a "${A}" "${J}")
+run(2 "" "--raw applies to get" decode -a "${A}" "${WORK}/e.bzon" --raw)
+run(2 "" "apply to encode" decode -a "${A}" "${WORK}/e.bzon" -z)
+run(2 "" "--level needs a number" encode -a "${A}" "${J}" -o "${WORK}/x" --level 11)
+run(2 "" "get needs an input file and a JSON pointer" get -a "${A}" "${WORK}/e.bzon")

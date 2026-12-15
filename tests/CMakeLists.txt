@@ -34,6 +34,12 @@ if(BZON_BUILD_TOOLS)
     bzon_golden_test(golden_shared ${CMAKE_CURRENT_SOURCE_DIR}/data/enum_shared.almanac.json
                      alm_shared.h alm_shared.h)
 
+    add_executable(bytes_edit bytes_edit.c)
+    add_test(NAME bzon_cli COMMAND ${CMAKE_COMMAND}
+        -DBZON=$<TARGET_FILE:bzon_tool> -DBZONC=$<TARGET_FILE:bzonc> -DEDIT=$<TARGET_FILE:bytes_edit>
+        -DSRC=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/bzon_cli -DZLIB=${BZON_WITH_ZLIB}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/bzon_cli.cmake)
+
     add_test(NAME bzonc_cli COMMAND ${CMAKE_COMMAND}
         -DBZONC=$<TARGET_FILE:bzonc> -DSRC=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli
         -P ${CMAKE_CURRENT_SOURCE_DIR}/bzonc_cli.cmake)

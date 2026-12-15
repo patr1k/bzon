@@ -1,0 +1,58 @@
+/* Helpers shared by the command-line tools (bzonc, bzon). */
+#ifndef BZON_TOOLS_COMMON_H
+#define BZON_TOOLS_COMMON_H
+
+#include "bzon.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+
+#ifndef BZON_TOOLS_VERSION
+#define BZON_TOOLS_VERSION "0.0.0"
+#endif
+
+extern const char *g_prog;   /* program name for messages */
+
+#if defined(__GNUC__) || defined(__clang__)
+#define TOOL_PRINTF(f, a) __attribute__((format(printf, f, a)))
+#define TOOL_NORETURN __attribute__((noreturn))
+#else
+#define TOOL_PRINTF(f, a)
+#define TOOL_NORETURN
+#endif
+
+/* Print "prog: error: ..." and exit with `code`. */
+TOOL_NORETURN TOOL_PRINTF(2, 3) void die(int code, const char *fmt, ...);
+void *xrealloc(void *p, size_t n);
+
+/* Growable NUL-terminated string. */
+typedef struct str {
+    char  *p;
+    size_t n, cap;
+} str;
+
+void s_putn(str *s, const char *t, size_t n);
+void s_puts(str *s, const char *t);
+TOOL_PRINTF(2, 3) void s_printf(str *s, const char *fmt, ...);
+char *s_dup(const char *t);
+
+/* Whole files; "-" is stdin or stdout. read_file dies with exit code 1 on failure. */
+char *read_file(const char *path, size_t *len);
+void  write_file(const char *path, const void *data, size_t len);
+
+const char *base_name(const char *path);
+const char *extension(const char *path);
+bool        ends_with(const char *s, const char *suffix);
+
+/* 1-based line and column of a byte offset in text. */
+void line_col(const char *text, size_t len, uint64_t offset, unsigned *line, unsigned *col);
+
+/* Report an error in a text input as "file:line:col: error: message (at path)". The
+ * "line L, column C: " prefix the library puts on parse errors is not repeated. */
+void report_text_error(const char *file, const char *text, size_t len, const bzon_error *e);
+
+/* Load a JSON almanac or a .bzal file (checked as untrusted); dies with exit code 1. */
+bzon_almanac *tool_load_almanac(const char *path);
+
+#endif
