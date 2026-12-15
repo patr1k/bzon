@@ -78,19 +78,37 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 
 - **[docs/SPEC.md](docs/SPEC.md)**: the binary format and the almanac language. Normative.
 - **[docs/API.md](docs/API.md)**: the planned C API, tools (`bzonc`, `bzon`), build options and implementation milestones.
+- **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**: speed and size compared with JSON, and how to run the benchmarks.
 - **[samples/](samples/)**: sample JSON data with matching almanacs (`*.almanac.json`).
 
 ## Size on the samples
 
-Size is a side benefit, not the main goal. These numbers come from a prototype encoder written against the spec (uncompressed BZON includes the CRC-32):
+Size is a side benefit, not the main goal. Sizes in bytes; uncompressed BZON includes the CRC-32, and zlib runs at its default level:
 
 | File | JSON (minified) | BZON | BZON + zlib | minified JSON + zlib |
 |---|---|---|---|---|
-| `samples/bios.json` | 56,697 | 46,953 | 10,346 | 9,301 |
-| `samples/employees.json` | 4,486 | 2,440 | 1,558 | 1,425 |
+| `samples/bios.json` | 56,697 | 46,953 | 10,351 | 9,507 |
+| `samples/employees.json` | 4,486 | 2,440 | 1,558 | 1,430 |
 
-Compressed JSON comes out about 10% smaller, because zlib removes repeated key names almost for free. But compressed JSON has to be inflated *and* fully parsed before you can read anything. Compressed BZON needs one inflate, and then any value can be reached by skipping, with no parsing. For large, blob-heavy files, leave whole-file compression off and mark blobs `compress` instead. Opening the file then costs nothing, and you pay only for the blobs you read.
+Compressed JSON comes out about 8% smaller, because zlib removes repeated key names almost for free. But compressed JSON has to be inflated *and* fully parsed before you can read anything. Compressed BZON needs one inflate, and then any value can be reached by skipping, with no parsing. For large, blob-heavy files, leave whole-file compression off and mark blobs `compress` instead. Opening the file then costs nothing, and you pay only for the blobs you read.
+
+## Speed
+
+On 8–12 MB datasets, against libbzon's own JSON parser and writer (Apple M6; details and caveats in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+
+- Opening a file takes about 15 ns whatever its size, and its first string or number is read in under 100 ns. Parsing the same JSON first takes 8–30 ms.
+- Reading every value with cursors is 3–5× faster than parsing the JSON; decoding to a value tree is 1.6–3.5× faster.
+- Each further lookup takes 20–60 ns, about twice a lookup in an already-parsed JSON tree.
+- Encoding is 1.3–3.3× faster than writing JSON, and 28× for floating-point arrays.
 
 ## Building
 
-Not yet implemented. The planned build uses CMake (C11) and depends only on zlib, which is optional. See [docs/API.md](docs/API.md#build-and-layout).
+CMake (≥ 3.16) and a C11 compiler; zlib is optional.
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
+```
+
+Build options are listed in [docs/API.md](docs/API.md#build-and-layout).

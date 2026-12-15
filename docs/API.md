@@ -600,6 +600,7 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
     - CRC-32 keeps working, because the library has its own implementation. (Bundling miniz as an alternative for console targets can come later.)
   - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`.
   - `BZON_BUILD_FUZZERS` (default `OFF`) instruments the build for fuzzing. It uses libFuzzer when the compiler has it, and otherwise the coverage-guided driver in `fuzz/` (clang's `trace-pc-guard`). Test builds always build the fuzz targets and run them briefly over a seed corpus. Fuzzing needs a POSIX system.
+  - `BZON_BUILD_BENCHMARKS` (default `ON` for a top-level build; needs `BZON_BUILD_TOOLS`) builds `bzon_bench`, see [BENCHMARKS.md](BENCHMARKS.md).
   - `BZON_INSTALL` (default `ON` for a top-level build): install rules and a CMake package (`find_package(bzon)` gives `bzon::bzon`, `bzon::bzonc` and `bzon_add_almanac`).
   - When cross-compiling a game, build `bzonc` for the host and point `bzon_add_almanac` at it with `BZON_BZONC_EXECUTABLE`.
 
@@ -623,6 +624,8 @@ tests/           unit tests, golden files, round-trip tests over samples/
 fuzz/            fuzz targets (decode, reader, encode, almanac_json, bzal, json_parse), a seed
                  corpus generator, and a coverage-guided driver for compilers without libFuzzer;
                  see fuzz/README.md
+bench/           bzon_bench: throughput and random-access latency against JSON, on generated
+                 datasets; see docs/BENCHMARKS.md
 ```
 
 ## Implementation milestones
@@ -634,4 +637,4 @@ fuzz/            fuzz targets (decode, reader, encode, almanac_json, bzal, json_
 5. **zlib**: whole-container and per-value compression.
 6. **`bzonc`** with header generation and `bzon_add_almanac`. Golden-file tests of generated headers, compiled as both C and C++.
 7. **Validation pass, fuzzers, `bzon` data tool.**
-8. **Benchmarks**: encode/decode throughput and random-access latency compared with parsing JSON.
+8. **Benchmarks**: encode/decode throughput and random-access latency compared with parsing JSON ([BENCHMARKS.md](BENCHMARKS.md)).

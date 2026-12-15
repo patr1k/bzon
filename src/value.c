@@ -188,7 +188,8 @@ static long find_hashed(const bzon_value *obj, const char *key, size_t len, uint
 
 long bzv_object_find(const bzon_value *obj, const char *key, size_t len) {
     if (!obj || obj->kind != BZON_KIND_OBJECT || !obj->u.obj.count) return -1;
-    return find_hashed(obj, key, len, bzon_fnv1a32(key, len));
+    /* Small objects have no index and are scanned without the hash. */
+    return find_hashed(obj, key, len, obj->u.obj.index ? bzon_fnv1a32(key, len) : 0);
 }
 
 bzon_status bzv_object_set(bzon_value *obj, const char *key, size_t len, bzon_value *v) {

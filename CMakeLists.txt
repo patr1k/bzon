@@ -17,6 +17,7 @@ option(BZON_BUILD_TOOLS "Build the bzonc almanac compiler and the bzon data tool
 option(BZON_INSTALL "Generate install rules and a CMake package" ${BZON_IS_TOP_LEVEL})
 set(BZON_BZONC_EXECUTABLE "" CACHE FILEPATH
     "bzonc to run in bzon_add_almanac (for cross builds: one built for the host)")
+option(BZON_BUILD_BENCHMARKS "Build bzon_bench (needs BZON_BUILD_TOOLS)" ${BZON_IS_TOP_LEVEL})
 option(BZON_BUILD_FUZZERS "Instrument the library for fuzzing (libFuzzer, or the built-in driver)" OFF)
 option(BZON_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -146,6 +147,11 @@ endif()
 if(BZON_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# The benchmark embeds its almanacs with bzonc.
+if(BZON_BUILD_BENCHMARKS AND BZON_BUILD_TOOLS)
+    add_subdirectory(bench)
 endif()
 
 # The fuzz targets need bzonc (for their embedded almanacs) and a POSIX system.

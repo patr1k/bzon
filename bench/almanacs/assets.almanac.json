@@ -1,0 +1,16 @@
+{
+  "$id": "bench/assets",
+  "description": "Benchmark dataset: a game asset pack, binary payloads with metadata",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "name":   { "type": "string", "max_length": 64, "required": true },
+      "kind":   { "enum": ["texture", "mesh", "sound"], "required": true },
+      "width":  { "type": "u16" },
+      "height": { "type": "u16" },
+      "tags":   { "type": "array", "items": { "type": "string", "max_length": 16 } },
+      "data":   { "type": "blob", "compress": true, "required": true }
+    }
+  }
+}

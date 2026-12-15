@@ -103,6 +103,14 @@ uint32_t bzon_crc32(uint32_t crc, const void *data, size_t len) {
 bool bzon_utf8_valid(const void *s, size_t len) {
     const unsigned char *p = (const unsigned char *)s, *end = p + len;
     while (p < end) {
+        /* ASCII, the common case, eight bytes at a time. */
+        while (end - p >= 8) {
+            uint64_t w;
+            memcpy(&w, p, 8);
+            if (w & UINT64_C(0x8080808080808080)) break;
+            p += 8;
+        }
+        if (p == end) break;
         unsigned char c = *p;
         if (c < 0x80) { p++; continue; }
         size_t n;
@@ -457,10 +465,18 @@ static bool same_at(double a, double b, unsigned bits) {
 }
 
 size_t bzon_format_float(double d, unsigned bits, char out[32]) {
-    /* Find the fewest significant digits that read back as d; 17, 9 and 5 always do. */
+    /* Find the fewest significant digits that read back as d; 17, 9 and 5 always do.
+     * For normal f64 and f32 values the search can start at 15 and 6 digits: a shorter
+     * text that reads back as d lies within one ulp of it, which is under half a step
+     * of the 15 (6) digit grid, so rounding d to 15 (6) digits gives that same text with
+     * zeros after it, and those are trimmed below. That saves most of the snprintf and
+     * strtod calls. f16 and subnormal values have ulps too wide for this. */
     int max_prec = bits == 64 ? 17 : bits == 32 ? 9 : 5;
+    int prec = 1;
+    if (bits == 64 && fabs(d) >= DBL_MIN) prec = DBL_DIG;
+    else if (bits == 32 && fabs(d) >= FLT_MIN) prec = FLT_DIG;
     char buf[48];
-    for (int prec = 1; prec <= max_prec; prec++) {
+    for (; prec <= max_prec; prec++) {
         snprintf(buf, sizeof buf, "%.*e", prec - 1, d);
         if (same_at(strtod(buf, NULL), d, bits)) break;
     }

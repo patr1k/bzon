@@ -1,0 +1,23 @@
+{
+  "$id": "bench/series",
+  "description": "Benchmark dataset: a recording session with many sampled channels (numeric research data)",
+  "type": "object",
+  "properties": {
+    "session":  { "type": "string", "max_length": 64, "required": true },
+    "start":    { "type": "f64", "required": true },
+    "channels": {
+      "type": "array",
+      "required": true,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name":    { "type": "string", "max_length": 32, "required": true },
+          "unit":    { "enum": ["V", "A", "K", "Pa", "m/s2"], "required": true },
+          "rate":    { "type": "f64", "required": true },
+          "gain":    { "type": "f32" },
+          "samples": { "type": "array", "items": { "type": "f32" }, "required": true }
+        }
+      }
+    }
+  }
+}
