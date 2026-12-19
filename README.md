@@ -9,7 +9,7 @@ Files are also smaller than JSON, and whole-file zlib compression is optional. U
 
 Encoding and decoding require an **almanac**: a JSON-Schema-like description of the data. Key names, types and enum strings live in the almanac rather than in every file, which is where much of the size reduction comes from.
 
-> **Status:** 1.0.0-rc1. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
+> **Status:** 1.0.0-rc2. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
 
 ## Example
 

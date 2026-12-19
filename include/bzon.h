@@ -22,7 +22,7 @@ extern "C" {
 #define BZON_VERSION_MAJOR 1
 #define BZON_VERSION_MINOR 0
 #define BZON_VERSION_PATCH 0
-#define BZON_VERSION_PRERELEASE "-rc1"
+#define BZON_VERSION_PRERELEASE "-rc2"
 
 /* Marks the public functions. BZON_SHARED is defined for a shared libbzon and the code
  * that uses it (the CMake target does both); BZON_BUILDING only inside the library. */

@@ -4,6 +4,13 @@ Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver
 [docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
 version in container headers is separate, and is noted here when it changes.
 
+## 1.0.0-rc2 (2026-12-19)
+
+### Fixed
+
+- `bzonc` builds with GCC 15, which rejected a possibly-`NULL` name passed to a `%s`
+  directive in the `--dump` output.
+
 ## 1.0.0-rc1 (2026-12-15)
 
 First release candidate. The public API is frozen unless testing finds a problem.
