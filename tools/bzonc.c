@@ -513,8 +513,14 @@ static const char *const k_types[] = {
     "enum", "string", "blob", "array", "object", "$ref"
 };
 
+/* bzal_str() yields NULL for a zero offset; never hand that to a %s. */
+static const char *dump_name(const bzon_almanac *a, uint32_t off) {
+    const char *s = bzal_str(a, off);
+    return s ? s : "?";
+}
+
 static void describe(str *out, const bzon_almanac *a, const bzal_node *n) {
-    if (n->type == BZON_REF) s_printf(out, "$ref %s", bzal_str(a, n->ref_name));
+    if (n->type == BZON_REF) s_printf(out, "$ref %s", dump_name(a, n->ref_name));
     else s_puts(out, k_types[n->type]);
     if (bzal_is_nullable(n)) s_puts(out, ", nullable");
     if (bzal_is_fixed(n))
@@ -533,7 +539,7 @@ static void dump(const bzon_almanac *a) {
     s_puts(&out, "\n");
     const bzal_def *defs = bzal_defs(a);
     for (uint32_t i = 0; i < h->def_count; i++) {
-        s_printf(&out, "$defs/%s  ", bzal_str(a, defs[i].name));
+        s_printf(&out, "$defs/%s  ", dump_name(a, defs[i].name));
         describe(&out, a, bzal_node_at(a, defs[i].node));
         s_puts(&out, "\n");
     }
