@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -145,6 +146,42 @@ void report_text_error(const char *file, const char *text, size_t len, const bzo
     fprintf(stderr, "%s:%u:%u: error: %s", file, line, col, msg);
     if (e->path[0]) fprintf(stderr, " (at %s)", e->path);
     fputc('\n', stderr);
+}
+
+uint64_t tool_size_arg(const char *opt, const char *v) {
+    uint64_t n = 0;
+    const char *p = v;
+    bool ok = *p >= '0' && *p <= '9';
+    for (; *p >= '0' && *p <= '9'; p++) {
+        unsigned d = (unsigned)(*p - '0');
+        if (n > (UINT64_MAX - d) / 10) ok = false;
+        else n = n * 10 + d;
+    }
+    unsigned shift = *p == 'K' ? 10 : *p == 'M' ? 20 : *p == 'G' ? 30 : 0;
+    if (shift) p++;
+    if (!ok || *p || n == 0 || n > UINT64_MAX >> shift)
+        die(2, "%s needs a size such as 1000000, 500M or 4G", opt);
+    return n << shift;
+}
+
+const char *const tool_type_names[] = {
+    "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
+    "enum", "string", "blob", "array", "object", "$ref"
+};
+
+void tool_preview(str *out, const uint8_t *p, size_t n, size_t max) {
+    size_t k = n > max ? max : n;
+    while (k < n && k > 0 && (p[k] & 0xC0) == 0x80) k--;
+    s_putn(out, "\"", 1);
+    for (size_t i = 0; i < k; i++) {
+        uint8_t ch = p[i];
+        if (ch == '"' || ch == '\\') s_printf(out, "\\%c", ch);
+        else if (ch == '\n') s_puts(out, "\\n");
+        else if (ch == '\t') s_puts(out, "\\t");
+        else if (ch < 0x20 || ch == 0x7F) s_printf(out, "\\x%02x", ch);
+        else s_putn(out, (const char *)&ch, 1);
+    }
+    s_puts(out, k < n ? "\"..." : "\"");
 }
 
 bzon_almanac *tool_load_almanac(const char *path) {

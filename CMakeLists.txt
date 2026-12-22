@@ -29,7 +29,7 @@ if(MSVC)   # /W4 is not kept clean: the warnings are for information
 endif()
 option(BZON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${warnings_as_errors})
 option(BZON_WITH_ZLIB "Use zlib for compressed containers and values" ON)
-option(BZON_BUILD_TOOLS "Build the bzonc almanac compiler and the bzon data tool" ON)
+option(BZON_BUILD_TOOLS "Build the tools: bzonc (almanac compiler), bzon (data tool) and ibzon (browser)" ON)
 option(BZON_INSTALL "Generate install rules and a CMake package" ${BZON_IS_TOP_LEVEL})
 set(BZON_BZONC_EXECUTABLE "" CACHE FILEPATH
     "bzonc to run in bzon_add_almanac (for cross builds: one built for the host)")
@@ -167,6 +167,9 @@ if(BZON_INSTALL)
     if(BZON_BUILD_TOOLS)
         list(APPEND install_targets bzonc)
         install(TARGETS bzon_tool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        if(TARGET ibzon)
+            install(TARGETS ibzon RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        endif()
     endif()
     install(TARGETS ${install_targets} EXPORT bzonTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}

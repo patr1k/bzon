@@ -62,23 +62,6 @@ static long number_arg(const char *opt, const char *v, long lo, long hi) {
     return n;
 }
 
-/* A positive byte count with an optional K, M or G (powers of 1024). */
-static uint64_t size_arg(const char *opt, const char *v) {
-    uint64_t n = 0;
-    const char *p = v;
-    bool ok = *p >= '0' && *p <= '9';
-    for (; *p >= '0' && *p <= '9'; p++) {
-        unsigned d = (unsigned)(*p - '0');
-        if (n > (UINT64_MAX - d) / 10) ok = false;
-        else n = n * 10 + d;
-    }
-    unsigned shift = *p == 'K' ? 10 : *p == 'M' ? 20 : *p == 'G' ? 30 : 0;
-    if (shift) p++;
-    if (!ok || *p || n == 0 || n > UINT64_MAX >> shift)
-        die(EXIT_USAGE, "%s needs a size such as 1000000, 500M or 4G", opt);
-    return n << shift;
-}
-
 /* "IN: error: message (at /path, byte N)" */
 static void report(const char *input, const bzon_error *e) {
     fprintf(stderr, "%s: error: %s (", input, e->message);
@@ -226,32 +209,11 @@ typedef struct insp {
     str                path;
 } insp;
 
-static const char *const k_types[] = {
-    "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-    "enum", "string", "blob", "array", "object", "$ref"
-};
-
-/* A short, quoted preview of text: at most `max` bytes, cut on a UTF-8 boundary. */
-static void preview(str *out, const uint8_t *p, size_t n, size_t max) {
-    size_t k = n > max ? max : n;
-    while (k < n && k > 0 && (p[k] & 0xC0) == 0x80) k--;
-    s_putn(out, "\"", 1);
-    for (size_t i = 0; i < k; i++) {
-        uint8_t ch = p[i];
-        if (ch == '"' || ch == '\\') s_printf(out, "\\%c", ch);
-        else if (ch == '\n') s_puts(out, "\\n");
-        else if (ch == '\t') s_puts(out, "\\t");
-        else if (ch < 0x20 || ch == 0x7F) s_printf(out, "\\x%02x", ch);
-        else s_putn(out, (const char *)&ch, 1);
-    }
-    s_puts(out, k < n ? "\"..." : "\"");
-}
-
 static void describe_value(const insp *x, bzon_cursor c, str *d) {
     const bzal_node *t = cur_node(&c);
     bzon_type type = (bzon_type)t->type;
     if (bzon_cursor_is_null(c)) {
-        s_printf(d, "%s, null", k_types[type]);
+        s_printf(d, "%s, null", tool_type_names[type]);
         return;
     }
     switch (type) {
@@ -264,20 +226,20 @@ static void describe_value(const insp *x, bzon_cursor c, str *d) {
     case BZON_U8: case BZON_U16: case BZON_U32: case BZON_U64: {
         uint64_t u = 0;
         bzon_cursor_uint(c, &u);
-        s_printf(d, "%s %llu", k_types[type], (unsigned long long)u);
+        s_printf(d, "%s %llu", tool_type_names[type], (unsigned long long)u);
         break;
     }
     case BZON_S8: case BZON_S16: case BZON_S32: case BZON_S64: {
         int64_t i = 0;
         bzon_cursor_int(c, &i);
-        s_printf(d, "%s %lld", k_types[type], (long long)i);
+        s_printf(d, "%s %lld", tool_type_names[type], (long long)i);
         break;
     }
     case BZON_F16: case BZON_F32: case BZON_F64: {
         double v = 0;
         bzon_cursor_double(c, &v);
-        if (v != v) s_printf(d, "%s NaN", k_types[type]);
-        else s_printf(d, "%s %.9g", k_types[type], v);
+        if (v != v) s_printf(d, "%s NaN", tool_type_names[type]);
+        else s_printf(d, "%s %.9g", tool_type_names[type], v);
         break;
     }
     case BZON_ENUM: {
@@ -291,27 +253,27 @@ static void describe_value(const insp *x, bzon_cursor c, str *d) {
     case BZON_BLOB: {
         uint64_t usize = 0;
         if (bzon_cursor_data_size(c, &usize) != BZON_OK) {
-            s_printf(d, "%s, malformed", k_types[type]);
+            s_printf(d, "%s, malformed", tool_type_names[type]);
             break;
         }
         bool z = bzon_cursor_is_compressed(c);
-        if (z) s_printf(d, "%s, zlib %llu -> %llu bytes", k_types[type],
+        if (z) s_printf(d, "%s, zlib %llu -> %llu bytes", tool_type_names[type],
                         (unsigned long long)(c.size - 1 - x->r->w), (unsigned long long)usize);
-        else s_printf(d, "%s, %llu bytes", k_types[type], (unsigned long long)usize);
+        else s_printf(d, "%s, %llu bytes", tool_type_names[type], (unsigned long long)usize);
         if (type == BZON_STRING) {
             if (!z) {
                 const char *s;
                 size_t len;
                 if (bzon_cursor_string(c, &s, &len) == BZON_OK) {
                     s_putn(d, " ", 1);
-                    preview(d, (const uint8_t *)s, len, 48);
+                    tool_preview(d, (const uint8_t *)s, len, 48);
                 }
             } else if (usize <= (1u << 20)) {
                 void *m;
                 size_t len;
                 if (bzon_cursor_data_alloc(c, &m, &len) == BZON_OK) {
                     s_putn(d, " ", 1);
-                    preview(d, (const uint8_t *)m, len, 48);
+                    tool_preview(d, (const uint8_t *)m, len, 48);
                     bzon_free(x->r, m, len);
                 }
             }
@@ -481,7 +443,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "--pretty")) a.pretty = true;
         else if (!strcmp(arg, "--utf8")) a.utf8 = true;
         else if (!strcmp(arg, "--raw")) a.raw = true;
-        else if (!strcmp(arg, "--max-size")) a.max_size = size_arg(arg, NEXT());
+        else if (!strcmp(arg, "--max-size")) a.max_size = tool_size_arg(arg, NEXT());
         else if (!strcmp(arg, "--depth")) a.depth = number_arg(arg, NEXT(), 0, 100000);
         else if (!strcmp(arg, "--items")) a.items = number_arg(arg, NEXT(), 0, 1000000000);
         else if (arg[0] == '-' && arg[1] && !(which == 2 && npos == 1)) die(EXIT_USAGE, "unknown option %s", arg);

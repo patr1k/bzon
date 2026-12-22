@@ -4,6 +4,14 @@ Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver
 [docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
 version in container headers is separate, and is noted here when it changes.
 
+## Unreleased
+
+### Added
+
+- `ibzon`, a full-screen terminal browser for BZON files: a list of the files written with
+  an almanac, the header and structure of a file with the offset, size and compression of
+  every value, and extraction of strings and blobs to files. POSIX systems only for now.
+
 ## 1.0.0-rc2 (2026-12-19)
 
 ### Fixed

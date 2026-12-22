@@ -463,10 +463,11 @@ JSON rules:
 
 ## Tools
 
-There are two command-line tools, both thin wrappers over the library:
+There are three command-line tools, all thin wrappers over the library:
 
 - **`bzonc`**, the almanac compiler. It turns a JSON almanac into a binary `.bzal` file or a C/C++ header, at build time.
 - **`bzon`**, the data tool. It converts, inspects and validates BZON files.
+- **`ibzon`**, the browser. It shows BZON files full-screen in a terminal. POSIX systems only for now.
 
 ### `bzonc`: almanac compiler
 
@@ -614,6 +615,26 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
   - `--depth N` limits nesting, and `--items N` limits elements per array (default 10).
   - It ends with the result of full validation.
 
+### `ibzon`: browser
+
+```
+ibzon almanac.json              # list the BZON files of this almanac in the current directory
+ibzon almanac.json assets/      # ... or in another directory
+ibzon almanac.json level.bzon   # open one file
+```
+
+The almanac is a JSON almanac or a `.bzal` file, as for `bzon`. `ibzon` runs on POSIX systems (Linux, macOS, the BSDs) and needs no terminal library; it is not built on Windows yet.
+
+- **The file list** shows the folders of the directory, and those of its files that are containers written with the given almanac: same almanac ID and same schema fingerprint. Containers of other almanacs are counted but not listed. Enter opens a folder or a file; `.` shows names that start with a dot, and `r` reads the directory again.
+- **An open file** shows the container's header at the top: size, format version, the offset width `W` and identifier width `I`, whether the data section is compressed, and the CRC-32. Below it is one object or array at a time, a row per key or element with its type and value. Enter opens the selected row, Left goes back out, and `c` closes the file and returns to the list.
+- **The selected value** is described under the list: its JSON pointer, what the almanac says about it (type, `nullable`, `compress`, `length`, key identifier, required or optional), the size and offset of its payload, and how it is stored. For a string or blob that is whether it is compressed, with its stored and inflated sizes; for an array, whether it is packed or has an offset table.
+- **Strings and blobs** open in a viewer (Enter): text for a string, a hex dump for a blob. `x` writes the bytes to a file, inflated if needed, under a name you can edit. Relative names are relative to the directory of the file list. An existing file is replaced only after a `y`.
+- **Validation.** Files are memory-mapped and read lazily, so a large stored container opens at once and the browser reads only what it shows. Files up to 16 MiB are validated when they are opened; for larger ones press `v`. A file that fails validation can still be browsed, and the header says what is wrong and where.
+- **Keys:** arrows or `h` `j` `k` `l`, Page Up and Page Down, Home and End (`g`, `G`), Enter, `x` extract, `v` validate, `c` close the file, `q` quit.
+- **`--max-size SIZE`** is the limit on inflated data, as for `bzon`.
+- **`--play KEYS [--size COLSxROWS]`** runs the keys as if they were typed, prints the last screen as plain text and exits, for scripts and tests. Keys are characters, or names such as `<enter>`, `<down>` and `<esc>` (`ibzon --help` lists them). For example, `ibzon almanac.json level.bzon --play "jjx<enter>"` moves down two rows and writes that value, if it is a string or blob, to a file.
+- **Exit codes:** 0 success, 1 a file that cannot be opened, 2 usage error.
+
 ## Build and layout
 
 - **CMake** (≥ 3.16), C11. The library builds static or shared (`BUILD_SHARED_LIBS`). A shared build exports only the functions marked `BZON_API`. If you use a shared libbzon on Windows without its CMake target, define `BZON_SHARED`.
@@ -623,7 +644,7 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
     - `BZON_ENC_COMPRESS` fails the same way;
     - `compress` fields are written raw (tag `0x00`), which is still valid;
     - CRC-32 keeps working, because the library has its own implementation. (Bundling miniz as an alternative for console targets can come later.)
-  - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc` and `bzon`), `BZON_BUILD_TESTS`.
+  - `BZON_BUILD_TOOLS` (default `ON`; builds `bzonc`, `bzon` and, on POSIX systems, `ibzon`), `BZON_BUILD_TESTS`.
   - `BZON_BUILD_FUZZERS` (default `OFF`) instruments the build for fuzzing. It uses libFuzzer when the compiler has it, and otherwise the coverage-guided driver in `fuzz/` (clang's `trace-pc-guard`). Test builds always build the fuzz targets and run them briefly over a seed corpus. Fuzzing needs a POSIX system.
   - `BZON_BUILD_BENCHMARKS` (default `ON` for a top-level build; needs `BZON_BUILD_TOOLS`) builds `bzon_bench`, see [BENCHMARKS.md](BENCHMARKS.md).
   - `BZON_INSTALL` (default `ON` for a top-level build): install rules and a CMake package (`find_package(bzon)` gives `bzon::bzon`, `bzon::bzonc` and `bzon_add_almanac`).
@@ -643,6 +664,7 @@ src/
   util.c         f16 conversion, FNV-1a, CRC-32, base64, little-endian helpers
 tools/bzonc.c    almanac compiler (bzal / header / json emitters)
 tools/bzon.c     data tool
+tools/ibzon.c    browser (POSIX)
 tools/common.c   helpers shared by the tools
 cmake/BzonAlmanac.cmake   bzon_add_almanac()
 tests/           unit tests, golden files, round-trip tests over samples/

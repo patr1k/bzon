@@ -73,6 +73,7 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 
 - **`bzonc`** compiles an almanac to a binary `.bzal` file or to a C/C++ header, so a game can build its almanacs into the executable instead of shipping them as data. The header also defines constants for key IDs and enum values. A CMake helper (`bzon_add_almanac`) regenerates the header whenever the JSON changes.
 - **`bzon`** converts between JSON and BZON, and reads, inspects and validates BZON files from the command line.
+- **`ibzon`** browses BZON files in the terminal: pick a file, walk its objects and arrays, see the offset, size and compression of every value, and write blobs out to files. POSIX systems only for now.
 
 ## Documentation
 
