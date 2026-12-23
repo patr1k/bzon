@@ -376,7 +376,7 @@ typedef struct archive {
     bzon_reader *r;
     uint8_t      flags;
     int          checked;   /* 0 not validated, 1 valid, 2 invalid */
-    char         problem[400];
+    char         problem[512];
     level       *lv;
     size_t       depth;     /* lv[depth - 1] is on screen */
     str          path_to;   /* JSON pointer to lv[depth - 1] */
