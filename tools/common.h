@@ -1,4 +1,4 @@
-/* Helpers shared by the command-line tools (bzonc, bzon). */
+/* Helpers shared by the command-line tools (bzonc, bzon, ibzon). */
 #ifndef BZON_TOOLS_COMMON_H
 #define BZON_TOOLS_COMMON_H
 
@@ -61,6 +61,16 @@ void line_col(const char *text, size_t len, uint64_t offset, unsigned *line, uns
 /* Report an error in a text input as "file:line:col: error: message (at path)". The
  * "line L, column C: " prefix the library puts on parse errors is not repeated. */
 void report_text_error(const char *file, const char *text, size_t len, const bzon_error *e);
+
+/* A --max-size style argument: a positive byte count with an optional K, M or G (powers
+ * of 1024). Dies with exit code 2 if `v` is not one. */
+uint64_t tool_size_arg(const char *opt, const char *v);
+
+/* Type names as the almanac spells them, indexed by bzon_type. */
+extern const char *const tool_type_names[];
+
+/* Append a short, quoted preview of text: at most `max` bytes, cut on a UTF-8 boundary. */
+void tool_preview(str *out, const uint8_t *p, size_t n, size_t max);
 
 /* Load a JSON almanac or a .bzal file (checked as untrusted); dies with exit code 1. */
 bzon_almanac *tool_load_almanac(const char *path);

@@ -9,7 +9,7 @@ Files are also smaller than JSON, and whole-file zlib compression is optional. U
 
 Encoding and decoding require an **almanac**: a JSON-Schema-like description of the data. Key names, types and enum strings live in the almanac rather than in every file, which is where much of the size reduction comes from.
 
-> **Status:** 1.0.0-rc2. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
+> **Status:** 1.0.0-rc3. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
 
 ## Example
 
@@ -73,6 +73,7 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 
 - **`bzonc`** compiles an almanac to a binary `.bzal` file or to a C/C++ header, so a game can build its almanacs into the executable instead of shipping them as data. The header also defines constants for key IDs and enum values. A CMake helper (`bzon_add_almanac`) regenerates the header whenever the JSON changes.
 - **`bzon`** converts between JSON and BZON, and reads, inspects and validates BZON files from the command line.
+- **`ibzon`** browses BZON files in the terminal: pick a file, walk its objects, arrays and maps, see the offset, size and compression of every value, and write blobs out to files. POSIX systems only for now.
 
 ## Documentation
 

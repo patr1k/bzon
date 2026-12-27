@@ -55,6 +55,13 @@ if(BZON_BUILD_TOOLS)
     add_test(NAME bzonc_cli COMMAND ${CMAKE_COMMAND}
         -DBZONC=$<TARGET_FILE:bzonc> -DSRC=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli
         -P ${CMAKE_CURRENT_SOURCE_DIR}/bzonc_cli.cmake)
+    if(TARGET ibzon)
+        add_test(NAME ibzon_cli COMMAND ${CMAKE_COMMAND}
+            -DIBZON=$<TARGET_FILE:ibzon> -DBZON=$<TARGET_FILE:bzon_tool> -DEDIT=$<TARGET_FILE:bytes_edit>
+            -DSRC=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ibzon_cli -DZLIB=${BZON_WITH_ZLIB}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/ibzon_cli.cmake)
+        set_tests_properties(ibzon_cli PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+    endif()
     # The tools exit on an error without freeing their input. The library's own tests
     # keep leak detection on.
     set_tests_properties(bzon_cli bzonc_cli PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")

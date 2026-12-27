@@ -4,9 +4,9 @@ Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver
 [docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
 version in container headers is separate, and is noted here when it changes.
 
-## 1.0.0-rc2 (2026-12-27)
+## 1.0.0-rc3 (2026-12-27)
 
-Second release candidate: maps join 1.0.
+Third release candidate: maps join 1.0, and `ibzon` joins the tools.
 
 ### Format
 
@@ -14,23 +14,33 @@ Second release candidate: maps join 1.0.
   `values` schema (SPEC §6.6). Entries are stored sorted by key, with the keys apart from
   the values, so a lookup is a binary search that reads no value.
 - The format version stays `0x01`. Files whose almanacs have no map are byte for byte
-  what rc1 wrote, and so are their schema fingerprints.
+  what rc1 and rc2 wrote, and so are their schema fingerprints.
 - `keys` is reserved on maps, for typed keys later.
 
 ### Added
 
+- `ibzon`, a full-screen terminal browser for BZON files: a list of the files written with
+  an almanac, the header and structure of a file with the offset, size and compression of
+  every value, and extraction of strings and blobs to files. POSIX systems only for now.
 - `BZON_MAP`, and `bzon_schema.values`.
 - `bzon_cursor_map_get()` and `bzon_cursor_map_entry()`. `bzon_cursor_key()`,
   `bzon_cursor_count()` and `bzon_cursor_path()` work on maps.
 - Maps are JSON objects, and `BZON_KIND_OBJECT` in a value tree. Decoding gives their
   entries in key order.
-- `bzon inspect` lists map entries; `bzonc` and generated headers accept maps.
+- `bzon inspect` and `ibzon` list map entries; `bzonc` and generated headers accept maps.
 - Fuzzing covers maps, through a sixth almanac.
 
 ### Changed
 
 - `BZON_ALMANAC_LAYOUT_VERSION` is 3: regenerate `.bzal` files and generated headers.
 - JSON pointers in error paths escape `~` and `/` in map keys (RFC 6901).
+
+## 1.0.0-rc2 (2026-12-19)
+
+### Fixed
+
+- `bzonc` builds with GCC 15, which rejected a possibly-`NULL` name passed to a `%s`
+  directive in the `--dump` output.
 
 ## 1.0.0-rc1 (2026-12-15)
 
