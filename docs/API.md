@@ -100,7 +100,8 @@ typedef enum bzon_type {
     BZON_BOOL, BZON_U8, BZON_S8, BZON_U16, BZON_S16, BZON_U32, BZON_S32,
     BZON_U64, BZON_S64, BZON_F16, BZON_F32, BZON_F64,
     BZON_ENUM, BZON_STRING, BZON_BLOB, BZON_ARRAY, BZON_OBJECT,
-    BZON_REF                         /* resolved to the target's type at compile time */
+    BZON_REF,                        /* resolved to the target's type at compile time */
+    BZON_MAP                         /* string keys chosen by the data (SPEC §6.6) */
 } bzon_type;
 
 typedef struct bzon_schema   bzon_schema;
@@ -115,7 +116,7 @@ struct bzon_schema {
     bool        nullable;
     bool        has_length;          /* if true, `length` is exact (string/blob bytes, array count) */
     uint64_t    length;
-    uint64_t    max_length;          /* hint only; 0 = unspecified */
+    uint64_t    max_length;          /* hint only; 0 = unspecified. For a map: its entry count */
     bool        compress;            /* string/blob: allow per-value zlib compression (SPEC §6.3) */
     const char *description;         /* may be NULL */
 
@@ -128,6 +129,8 @@ struct bzon_schema {
     const char *const *enum_values;  size_t enum_count;
     /* BZON_REF: name of an entry in bzon_almanac_desc.defs */
     const char *ref;
+    /* BZON_MAP: the schema of every value. Keys are always strings. */
+    const bzon_schema *values;
 };
 
 typedef struct bzon_def { const char *name; const bzon_schema *schema; } bzon_def;
@@ -265,9 +268,19 @@ bzon_status bzon_cursor_key  (bzon_cursor obj, const char *key, bzon_cursor *out
 /* Same, by key identifier (e.g. a constant from a bzonc-generated header): no name hashing. */
 bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
 bzon_status bzon_cursor_index(bzon_cursor arr, uint64_t index,  bzon_cursor *out);
-uint64_t    bzon_cursor_count(bzon_cursor arr);    /* element count; 0 for non-arrays */
+uint64_t    bzon_cursor_count(bzon_cursor c);      /* array elements or map entries; 0 for anything else */
 
-/* RFC 6901 JSON pointer, e.g. "/3/employee/projects/0/tasks/1/title". "" = c itself. */
+/* Maps (SPEC §6.6). Keys are UTF-8 bytes with a length: they are not NUL-terminated
+ * and may contain NUL. bzon_cursor_key(map, "name", &out) also works, for keys that
+ * are C strings. */
+bzon_status bzon_cursor_map_get  (bzon_cursor map, const char *key, size_t key_len, bzon_cursor *out);
+/* Entry `index` in key order (ascending bytes). `key`, `key_len` and `value` may each
+ * be NULL. The key points into the container. BZON_E_RANGE past the last entry. */
+bzon_status bzon_cursor_map_entry(bzon_cursor map, uint64_t index,
+                                  const char **key, size_t *key_len, bzon_cursor *value);
+
+/* RFC 6901 JSON pointer, e.g. "/3/employee/projects/0/tasks/1/title". "" = c itself.
+ * A segment under a map is a key, with "~1" for "/" and "~0" for "~". */
 bzon_status bzon_cursor_path (bzon_cursor c, const char *pointer, bzon_cursor *out);
 
 /* Scalar access. Integer accessors accept any integer type whose value fits
@@ -294,7 +307,9 @@ bzon_status bzon_cursor_data_copy(bzon_cursor c, void *dst, size_t dst_size);
 bzon_status bzon_cursor_data_alloc(bzon_cursor c, void **out, size_t *len);
 void        bzon_free(const bzon_reader *r, void *p, size_t len);
 
-/* Iteration over object keys (present ones only, in almanac order) or array elements. */
+/* Iteration over object keys (present ones only, in almanac order) or array elements.
+ * Not for maps, whose keys are not NUL-terminated: loop over bzon_cursor_map_entry
+ * from 0 to bzon_cursor_count. */
 typedef struct bzon_iter { bzon_cursor parent; uint64_t pos, index; bzon_status status; } bzon_iter;
 bzon_iter bzon_iter_begin(bzon_cursor obj_or_arr);
 bool      bzon_iter_next (bzon_iter *it, const char **key /* NULL for arrays */, bzon_cursor *value);
@@ -316,6 +331,20 @@ The reader takes a pointer, not a file handle. To read from a large file without
 A cursor checks only the bytes it reads. On a container that was not validated at open, any accessor may therefore return `BZON_E_FORMAT`, and a lookup can succeed in a container that is malformed elsewhere (for example one missing a `required` key it was not asked for). Open with `validate`, or use `bzon_decode`, to check everything.
 
 For per-value compression, strings and blobs share one set of `data` accessors. The type check (string vs blob) is the only difference between them.
+
+A map lookup is a binary search over the map's key table. It reads none of the values, so finding one texture among thousands in a memory-mapped pack touches a few pages of keys and then that texture. On a container that was not validated, a map whose keys are out of order can make a lookup miss a key that is there. It cannot make one read out of bounds.
+
+```c
+bzon_cursor textures, tex;
+if (bzon_cursor_key_id(bzon_root(r), ALM_PACK_KEY_TEXTURES, &textures) == BZON_OK &&
+    bzon_cursor_map_get(textures, name, name_len, &tex) == BZON_OK) { /* bzon_cursor_data_copy(tex, ...) */ }
+
+for (uint64_t i = 0, n = bzon_cursor_count(textures); i < n; i++) {   /* every entry, in key order */
+    const char *key; size_t key_len;
+    if (bzon_cursor_map_entry(textures, i, &key, &key_len, &tex) != BZON_OK) break;
+    printf("%.*s\n", (int)key_len, key);
+}
+```
 
 Example: read one field from a large roster without touching anything else.
 
@@ -393,13 +422,16 @@ const void *bzon_value_blob  (const bzon_value *v, size_t *len);
 | string | STRING | must be valid UTF-8 → `BZON_E_TYPE`; with `length`, exactly that many bytes |
 | blob | BLOB, or STRING holding **base64** | base64 is how blobs travel through JSON: standard alphabet, padded, no whitespace |
 | array / object | ARRAY / OBJECT | object keys must exist in the almanac (unless `BZON_ENC_IGNORE_UNKNOWN`) |
+| map | OBJECT | any keys, each valid UTF-8 → `BZON_E_TYPE`; the encoder sorts them, so the order of the tree's members does not matter |
 | nullable anything | NULL also accepted | |
 
 Other encoding errors are `BZON_E_TYPE` too: a missing `required` property, an unknown key, or an array with the wrong number of elements. `err->path` is a JSON pointer to the failing value in the tree (for example `/employee/projects/0/tasks/1/status`). `bzon_encode_json` also sets `err->offset` to the value's position in the JSON text and starts the message with `line L, column C: `.
 
 `bzon_json_parse` makes INT for integers that fit `int64_t`, UINT for larger ones up to `UINT64_MAX`, and FLOAT for every other number. A repeated object key replaces the earlier value.
 
-Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums.
+Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums. A map decodes to an OBJECT whose members are in key order (ascending bytes), whatever order they were encoded from: a map does not keep insertion order.
+
+Tree and JSON object keys are NUL-terminated strings, so a map key that contains a NUL byte can be read through cursors but not built with `bzon_object_set`. Since `bzon_object_set` and `bzon_json_parse` replace a repeated key, a tree never holds a map key twice; in JSON input, the last value of a repeated key wins.
 
 ## Encoding and decoding
 
@@ -503,7 +535,7 @@ For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -
 #include <bzon.h>
 
 /* Fails at build time, not at runtime, if libbzon's layout changed since generation. */
-#if BZON_ALMANAC_LAYOUT_VERSION != 2
+#if BZON_ALMANAC_LAYOUT_VERSION != 3
 #error "alm_scene.h is stale: regenerate it with this libbzon's bzonc"
 #endif
 
@@ -545,7 +577,7 @@ typedef enum alm_employees_status {
 
 Naming rules:
 
-- **Key constants** are `PREFIX_KEY_` plus the property's schema path, upper-cased, with array levels dropped. A path that passes through a `$defs` entry starts at the definition's name, as in `NODE_NAME` above. So `/employee/department/manager/name` becomes `ALM_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_MANAGER_NAME`.
+- **Key constants** are `PREFIX_KEY_` plus the property's schema path, upper-cased, with array and map levels dropped (map keys are data, and have no constants). A path that passes through a `$defs` entry starts at the definition's name, as in `NODE_NAME` above. So `/employee/department/manager/name` becomes `ALM_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_MANAGER_NAME`.
 - **Enum constants** are `PREFIX_<FIELD>_<VALUE>`, and the type is `prefix_<field>`. FIELD is the name of the property that holds the enum, also through arrays (`tags: {items: {enum: …}}` gives `TAGS`). It is the definition's name for an enum that is itself a `$defs` entry, and `ROOT` for an enum root. A property that refers to a `$defs` enum uses that definition's type, which is emitted once.
 - Enums with the same FIELD and the same values (say `status` in two objects) are emitted once. If their values differ, `bzonc` fails and names both.
 - Characters other than ASCII letters and digits become `_`, one per character (so `état` gives `_TAT`). If the whole prefix starts with a digit, it gets a `_` in front. Name parts are upper-cased as they are, so `projectId` gives `PROJECTID`.
@@ -607,11 +639,11 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
 - **`--max-size SIZE`** works with every command. It sets `max_uncompressed_size`, the limit on inflated data (default 1 GiB), for example `--max-size 4G`. A file encoded with a higher limit needs it for reading too.
 - **`encode`** writes only on success. It takes `-z`/`--compress`, `--level N`, `--no-checksum`, `--no-value-compression` and `--ignore-unknown`. Errors point into the JSON as `file:line:column: error: message (at /path)`.
 - **`decode`** and **`validate`** report errors in containers as `file: error: message (at /path, byte N)`. Offsets in a compressed container count in its inflated layout. `--utf8` also checks strings.
-- **`get`** reads lazily: only the path and the subtree it selects are checked. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
+- **`get`** reads lazily: only the path and the subtree it selects are checked. A map key in the path is escaped as in any JSON pointer: `/textures/ui~1button` for the key `ui/button`. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
 - **`inspect`** decodes the header by hand, so it can describe broken files. It checks the schema fingerprint and the CRC-32 trailer, then lists every value as `offset size path value`:
   - the offset is where the value's payload starts;
-  - the value shows key ids, the array layout, and the stored versus inflated size of compressed values;
-  - `--depth N` limits nesting, and `--items N` limits elements per array (default 10).
+  - the value shows key ids, the array or map layout, and the stored versus inflated size of compressed values;
+  - `--depth N` limits nesting, and `--items N` limits elements per array and entries per map (default 10).
   - It ends with the result of full validation.
 
 ## Build and layout
@@ -665,3 +697,4 @@ All complete as of 1.0.
 6. **`bzonc`** with header generation and `bzon_add_almanac`. Golden-file tests of generated headers, compiled as both C and C++.
 7. **Validation pass, fuzzers, `bzon` data tool.**
 8. **Benchmarks**: encode/decode throughput and random-access latency compared with parsing JSON ([BENCHMARKS.md](BENCHMARKS.md)).
+9. **Maps** (SPEC §6.6): the `map` type, sorted keys with an offset table, binary-search lookup through cursors. Golden test: SPEC §8's 31 bytes.

@@ -8,7 +8,7 @@
  *               effective nullability along the reference chain.
  *   3. cycles   Reject types that can never end: a cycle of required, non-nullable
  *               edges (SPEC §4.3/§4.4).
- *   4. sizes    Compute fixed sizes S and array packing (SPEC §4.3, §6.5).
+ *   4. sizes    Compute fixed sizes S, and array and map packing (SPEC §4.3, §6.5, §6.6).
  *   5. fingerprint  Hash everything that decides how bytes are interpreted (SPEC §4.8).
  */
 #include "almanac.h"
@@ -248,7 +248,7 @@ const bzal_node *bzal_find_def(const bzon_almanac *a, const char *name, size_t l
 static const char *type_name(bzon_type t) {
     static const char *const names[] = {
         "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-        "enum", "string", "blob", "array", "object", "$ref"
+        "enum", "string", "blob", "array", "object", "$ref", "map"
     };
     return (unsigned)t < sizeof names / sizeof names[0] ? names[t] : "?";
 }
@@ -274,9 +274,13 @@ static bool desc_has_def(const ctx *c, const char *name) {
 static void check_fields(ctx *c, const bzon_schema *s) {
     bzon_type t = s->type;
     bool sized = t == BZON_STRING || t == BZON_BLOB || t == BZON_ARRAY;
-    if ((s->has_length || s->max_length) && !sized)
+    if (s->has_length && t == BZON_MAP)
+        fail(c, BZON_E_ALMANAC, "`length` does not apply to map (only `max_length`, as a hint)");
+    else if ((s->has_length || s->max_length) && !sized && t != BZON_MAP)
         fail(c, BZON_E_ALMANAC, "`length`/`max_length` apply only to string, blob and array, not %s",
              type_name(t));
+    else if (s->values && t != BZON_MAP)
+        fail(c, BZON_E_ALMANAC, "`values` applies only to map, not %s", type_name(t));
     else if (s->compress && t != BZON_STRING && t != BZON_BLOB)
         fail(c, BZON_E_ALMANAC, "`compress` applies only to string and blob, not %s", type_name(t));
     else if ((s->properties || s->property_count) && t != BZON_OBJECT)
@@ -390,6 +394,20 @@ static void build_array(ctx *c, uint32_t off, const bzon_schema *s) {
     }
 }
 
+/* The values schema goes in `items`. Keys are strings and need no node. */
+static void build_map(ctx *c, uint32_t off, const bzon_schema *s) {
+    if (!s->values) {
+        fail(c, BZON_E_ALMANAC, "map needs `values`");
+        return;
+    }
+    size_t saved = c->path.len;
+    path_raw(c, "/values");
+    uint32_t child = build(c, s->values);
+    if (c->status != BZON_OK) return;
+    AT(c, bzal_node, off)->items = child;
+    path_restore(c, saved);
+}
+
 static void build_enum(ctx *c, uint32_t off, const bzon_schema *s) {
     if (s->enum_count == 0 || !s->enum_values) {
         fail(c, BZON_E_ALMANAC, "enum needs at least one value");
@@ -435,7 +453,7 @@ static uint32_t build(ctx *c, const bzon_schema *s) {
         fail(c, BZON_E_LIMIT, "schema nesting exceeds %u levels", BZAL_MAX_DEPTH);
         return 0;
     }
-    if ((unsigned)s->type > (unsigned)BZON_REF) {
+    if ((unsigned)s->type > (unsigned)BZON_MAP) {
         fail(c, BZON_E_ALMANAC, "unknown type %d", (int)s->type);
         return 0;
     }
@@ -470,6 +488,9 @@ static uint32_t build(ctx *c, const bzon_schema *s) {
         break;
     case BZON_ENUM:
         build_enum(c, off, s);
+        break;
+    case BZON_MAP:
+        build_map(c, off, s);
         break;
     case BZON_STRING:
     case BZON_BLOB:
@@ -709,6 +730,10 @@ static void compute_sizes(ctx *c) {
     for (size_t i = 0; i < c->nodes.n && c->status == BZON_OK; i++) {
         uint32_t off = c->nodes.v[i];
         const bzal_node *n = AT(c, bzal_node, off);
+        if (n->type == BZON_MAP) {   /* fixed-size values need no offset table (SPEC §6.6) */
+            if (child_fixed(c, n->items, 0)) AT(c, bzal_node, off)->flags |= BZAL_F_PACKED;
+            continue;
+        }
         if (n->type != BZON_ARRAY) continue;
         bool packed = true;
         for (uint32_t k = 0; k < n->count && packed; k++)
@@ -728,7 +753,8 @@ static void compute_sizes(ctx *c) {
 _Static_assert(BZON_BOOL == 0 && BZON_U8 == 1 && BZON_S8 == 2 && BZON_U16 == 3 && BZON_S16 == 4 &&
                BZON_U32 == 5 && BZON_S32 == 6 && BZON_U64 == 7 && BZON_S64 == 8 && BZON_F16 == 9 &&
                BZON_F32 == 10 && BZON_F64 == 11 && BZON_ENUM == 12 && BZON_STRING == 13 &&
-               BZON_BLOB == 14 && BZON_ARRAY == 15 && BZON_OBJECT == 16 && BZON_REF == 17,
+               BZON_BLOB == 14 && BZON_ARRAY == 15 && BZON_OBJECT == 16 && BZON_REF == 17 &&
+               BZON_MAP == 18,
                "SPEC 4.8 type codes");
 _Static_assert(BZAL_F_NULLABLE == 1 && BZAL_F_HAS_LENGTH == 2 && BZAL_F_COMPRESS == 4,
                "SPEC 4.8 flag bits");
@@ -779,6 +805,11 @@ static uint32_t fp_node(ctx *c, uint32_t crc, uint32_t off) {
         crc = fp_int(crc, i, 4);
         break;
     }
+    case BZON_MAP:
+        /* The key type comes first. Only strings exist, but a later key type then
+         * needs no second encoding. */
+        crc = fp_node(c, fp_int(crc, BZON_STRING, 1), n->items);
+        break;
     default:
         break;
     }

@@ -19,7 +19,7 @@
 
 static const char *const k_type_names[] = {
     "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-    "enum", "string", "blob", "array", "object"
+    "enum", "string", "blob", "array", "object", NULL /* $ref is not a `type` */, "map"
 };
 #define TYPE_NAME_COUNT (sizeof k_type_names / sizeof k_type_names[0])
 
@@ -82,11 +82,12 @@ static uint64_t get_length(conv *c, const json_val *v, const char *kw) {
 }
 
 enum { KW_TYPE, KW_ENUM, KW_REF, KW_NULLABLE, KW_REQUIRED, KW_LENGTH, KW_MAX_LENGTH, KW_COMPRESS,
-       KW_PROPERTIES, KW_ITEMS, KW_PREFIX_ITEMS, KW_DESCRIPTION, KW_DEFS, KW_ID, KW_COUNT };
+       KW_PROPERTIES, KW_ITEMS, KW_PREFIX_ITEMS, KW_VALUES, KW_KEYS, KW_DESCRIPTION, KW_DEFS, KW_ID,
+       KW_COUNT };
 
 static const char *const k_keywords[KW_COUNT] = {
     "type", "enum", "$ref", "nullable", "required", "length", "max_length", "compress",
-    "properties", "items", "prefixItems", "description", "$defs", "$id"
+    "properties", "items", "prefixItems", "values", "keys", "description", "$defs", "$id"
 };
 
 static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *required);
@@ -253,7 +254,7 @@ static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *requ
         const char *t = cstring(c, kw[KW_TYPE], "`type`");
         if (!t) return NULL;
         size_t i = 0;
-        while (i < TYPE_NAME_COUNT && strcmp(t, k_type_names[i]) != 0) i++;
+        while (i < TYPE_NAME_COUNT && (!k_type_names[i] || strcmp(t, k_type_names[i]) != 0)) i++;
         if (i == TYPE_NAME_COUNT) { cfail(c, kw[KW_TYPE], "unknown type \"%s\"", t); return NULL; }
         s->type = (bzon_type)i;
         if (kw[KW_ENUM] && s->type != BZON_ENUM) {
@@ -273,7 +274,9 @@ static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *requ
     /* Simple keywords. Each is reported at its own path. */
     for (int k = KW_NULLABLE; k <= KW_DESCRIPTION && c->status == BZON_OK; k++) {
         const json_val *x = kw[k];
-        if (!x || k == KW_PROPERTIES || k == KW_ITEMS || k == KW_PREFIX_ITEMS) continue;
+        if (!x || k == KW_PROPERTIES || k == KW_ITEMS || k == KW_PREFIX_ITEMS || k == KW_VALUES ||
+            k == KW_KEYS)
+            continue;
         size_t saved = c->path.len;
         bzon_path_segment(&c->path, k_keywords[k]);
         switch (k) {
@@ -309,6 +312,14 @@ static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *requ
         } else {
             s->items = conv_child(c, it, "/items", NULL, 0, false, NULL);
         }
+    }
+    /* On other nodes `values` and `keys` are unknown keywords, ignored like any other:
+     * almanacs written before maps existed may carry them. */
+    if (kw[KW_VALUES] && s->type == BZON_MAP && c->status == BZON_OK)
+        s->values = conv_child(c, kw[KW_VALUES], "/values", NULL, 0, false, NULL);
+    if (kw[KW_KEYS] && s->type == BZON_MAP && c->status == BZON_OK) {
+        bzon_path_raw(&c->path, "/keys");
+        cfail(c, kw[KW_KEYS], "`keys` is reserved: map keys are always strings");
     }
     return c->status == BZON_OK ? s : NULL;
 }
@@ -494,6 +505,11 @@ static void put_node_body(json_writer *w, const bzon_almanac *a, uint32_t off, i
         } else {
             bzj_bool(w, false);
         }
+    } else if (n->type == BZON_MAP) {
+        put_key(w, "values");
+        bzj_begin_object(w);
+        put_node_body(w, a, n->items, 0);
+        bzj_end_object(w);
     }
 }
 

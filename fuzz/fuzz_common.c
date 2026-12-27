@@ -2,13 +2,16 @@
 #include "fuzz.h"
 #include "util.h"
 
+#include "alm_fz_atlas.h"
 #include "alm_fz_bios.h"
 #include "alm_fz_employees.h"
 #include "alm_fz_features.h"
 #include "alm_fz_scene.h"
 #include "alm_fz_wide.h"
 
-static const char *const names[FZ_ALMANAC_COUNT] = { "employees", "bios", "scene", "features", "wide" };
+static const char *const names[FZ_ALMANAC_COUNT] = {
+    "employees", "bios", "scene", "features", "wide", "atlas"
+};
 
 const char *fz_almanac_name(unsigned index) {
     return index < FZ_ALMANAC_COUNT ? names[index] : "?";
@@ -20,7 +23,7 @@ const bzon_almanac *fz_almanac(unsigned selector) {
     if (!alm[i]) {
         bzon_status (*const load[FZ_ALMANAC_COUNT])(bzon_almanac **) = {
             alm_fz_employees_load, alm_fz_bios_load, alm_fz_scene_load, alm_fz_features_load,
-            alm_fz_wide_load
+            alm_fz_wide_load, alm_fz_atlas_load
         };
         FZ_CHECK(load[i](&alm[i]) == BZON_OK);
     }

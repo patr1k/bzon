@@ -11,12 +11,14 @@
  *      and offset tables are filled in as elements are written.
  *
  * Values of `compress` fields are deflated during the size pass (their compressed size
- * is needed to pick W) and kept, in visiting order, for the write pass. With
+ * is needed to pick W) and kept, in visiting order, for the write pass. So is the key
+ * order of every map, which the size pass works out by sorting member indices. With
  * BZON_ENC_COMPRESS the data section is written to a scratch buffer and deflated.
  */
 #include "almanac.h"
 #include "compress.h"
 #include "json.h"
+#include "reader.h"
 #include "value.h"
 
 #include <stdarg.h>
@@ -50,6 +52,10 @@ typedef struct enc {
     const bzon_allocator *al;
     bzon_buffer        *zv;         /* one per compressible value; size 0 = stored raw */
     size_t              zn, zcap, zi;
+
+    /* Maps: member indices in key order, one run per map, in visiting order. */
+    uint32_t           *ord;
+    size_t              on, ocap, oi;
 
     /* Write pass. */
     uint8_t            *out;
@@ -89,7 +95,7 @@ static const char *kind_name(bzon_kind k) {
 static const char *type_name(unsigned t) {
     static const char *const names[] = {
         "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-        "enum", "string", "blob", "array", "object"
+        "enum", "string", "blob", "array", "object", "$ref", "map"
     };
     return t < sizeof names / sizeof *names ? names[t] : "?";
 }
@@ -286,6 +292,63 @@ static bool compress_value(enc *c, const frame *f, const bzal_node *t, const bzo
     return true;
 }
 
+static int member_cmp(const bzv_member *m, uint32_t x, uint32_t y) {
+    return bzr_key_cmp(m[x].key, m[x].key_len, m[y].key, m[y].key_len);
+}
+
+/* Heap sort of member indices by key: in place, and O(n log n) whatever the input. */
+static void sort_members(const bzv_member *m, uint32_t *o, size_t n) {
+    for (size_t start = n / 2, end = n; end > 1;) {
+        if (start > 0) {
+            start--;
+        } else {
+            end--;
+            uint32_t t = o[end];
+            o[end] = o[0];
+            o[0] = t;
+        }
+        for (size_t root = start, child; (child = 2 * root + 1) < end; root = child) {
+            if (child + 1 < end && member_cmp(m, o[child], o[child + 1]) < 0) child++;
+            if (member_cmp(m, o[root], o[child]) >= 0) break;
+            uint32_t t = o[root];
+            o[root] = o[child];
+            o[child] = t;
+        }
+    }
+}
+
+/* Queue the member indices of map value `v` in key order (SPEC §6.6); *at is where the
+ * run starts in c->ord. An object never holds the same key twice, so the order is strict. */
+static bool map_order(enc *c, const frame *f, const bzon_value *v, size_t *at) {
+    size_t n = v->u.obj.count;
+    *at = c->on;
+    if (n == 0) return true;
+    if (n > c->ocap - c->on) {
+        size_t ncap = c->ocap ? c->ocap : 64;
+        while (ncap - c->on < n) {
+            if (ncap > SIZE_MAX / (2 * sizeof *c->ord)) return fail(c, f, BZON_E_NOMEM, "out of memory");
+            ncap *= 2;
+        }
+        uint32_t *no = c->ord
+            ? (uint32_t *)c->al->realloc(c->al->ctx, c->ord, c->ocap * sizeof *no, ncap * sizeof *no)
+            : (uint32_t *)c->al->alloc(c->al->ctx, ncap * sizeof *no);
+        if (!no) return fail(c, f, BZON_E_NOMEM, "out of memory");
+        c->ord = no;
+        c->ocap = ncap;
+    }
+    uint32_t *o = c->ord + c->on;
+    const bzv_member *m = v->u.obj.m;
+    bool sorted = true;
+    for (size_t i = 0; i < n; i++) {
+        o[i] = (uint32_t)i;   /* an object has fewer than 2^32 members */
+        if (i && sorted && member_cmp(m, (uint32_t)(i - 1), (uint32_t)i) > 0) sorted = false;
+    }
+    if (!sorted) sort_members(m, o, n);
+    *at = c->on;
+    c->on += n;
+    return true;
+}
+
 static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal_node *t,
                          unsigned depth, lin *p) {
     p->a = p->b = 0;
@@ -352,7 +415,7 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
         bool packed = (t->flags & BZAL_F_PACKED) != 0;
         lin elems = { 0, 0 };
         for (size_t i = 0; i < n; i++) {
-            frame ef = { f, NULL, i };
+            frame ef = { f, NULL, i, false };
             lin e;
             const bzal_node *en = bzal_node_at(c->a, element_node(c, t, i));
             if (!size_value(c, &ef, v->u.arr.items[i], en, depth + 1, packed, &e) ||
@@ -384,7 +447,7 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
                 continue;
             }
             matched++;
-            frame pf = { f, name, 0 };
+            frame pf = { f, name, 0, false };
             lin e;
             if (!size_value(c, &pf, v->u.obj.m[at].val, bzal_node_at(c->a, props[k].node),
                             depth + 1, true, &e) ||
@@ -395,12 +458,38 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
             for (size_t i = 0; i < v->u.obj.count; i++) {
                 const bzv_member *m = &v->u.obj.m[i];
                 if (bzal_find_prop(c->a, t, m->key, m->key_len) < 0) {
-                    frame mf = { f, m->key, 0 };
+                    frame mf = { f, m->key, 0, false };
                     return fail(c, &mf, BZON_E_TYPE, "unknown property \"%s\"", m->key);
                 }
             }
         }
         return true;
+    }
+    case BZON_MAP: {
+        if (v->kind != BZON_KIND_OBJECT) return wrong_kind(c, f, t, v);
+        if (depth >= c->max_depth)
+            return fail(c, f, BZON_E_LIMIT, "nesting is deeper than %u", c->max_depth);
+        size_t n = v->u.obj.count, at;
+        if (!map_order(c, f, v, &at)) return false;
+        const bzal_node *vn = bzal_node_at(c->a, t->items);
+        bool packed = (t->flags & BZAL_F_PACKED) != 0;
+        lin keys = { 0, 0 }, vals = { 0, 0 };
+        for (size_t i = 0; i < n; i++) {
+            const bzv_member *m = &v->u.obj.m[c->ord[at + i]];   /* c->ord may move below */
+            frame ef = { f, m->key, m->key_len, true };
+            lin e;
+            if (!bzon_utf8_valid(m->key, m->key_len))
+                return fail(c, &ef, BZON_E_TYPE, "map key is not valid UTF-8");
+            if (!add(c, f, &keys, m->key_len, 0) ||
+                !size_value(c, &ef, m->val, vn, depth + 1, false, &e) ||
+                !add(c, f, &vals, e.a, e.b))
+                return false;
+        }
+        note_field(c, (lin){ n, 0 });                       /* N */
+        note_field(c, keys);                                /* kend[] entries, at most this */
+        if (!packed) note_field(c, vals);                   /* vend[] entries */
+        return add(c, f, p, keys.a, 1 + (uint64_t)n * (packed ? 1u : 2u)) &&
+               add(c, f, p, vals.a, vals.b);
     }
     case BZON_REF:
         break;
@@ -522,6 +611,28 @@ static void write_payload(enc *c, const bzon_value *v, const bzal_node *t) {
             if (at < 0) continue;
             put(c, props[k].id, c->id_width);
             write_value(c, v->u.obj.m[at].val, bzal_node_at(c->a, props[k].node), true);
+        }
+        break;
+    }
+    case BZON_MAP: {
+        size_t n = v->u.obj.count, w = c->w;
+        const uint32_t *ord = n ? c->ord + c->oi : NULL;   /* nothing is queued in this pass */
+        c->oi += n;
+        const bzv_member *m = v->u.obj.m;
+        const bzal_node *vn = bzal_node_at(c->a, t->items);
+        bool packed = (t->flags & BZAL_F_PACKED) != 0;
+        put(c, n, c->w);
+        size_t ktable = c->pos, vtable = ktable + n * w;
+        c->pos += n * w * (packed ? 1u : 2u);
+        size_t region = c->pos;
+        for (size_t i = 0; i < n; i++) {
+            put_bytes(c, m[ord[i]].key, m[ord[i]].key_len);
+            bzon_put_le(c->out + ktable + i * w, c->pos - region, c->w);
+        }
+        region = c->pos;
+        for (size_t i = 0; i < n; i++) {
+            write_value(c, m[ord[i]].val, vn, false);
+            if (!packed) bzon_put_le(c->out + vtable + i * w, c->pos - region, c->w);
         }
         break;
     }
@@ -680,6 +791,7 @@ bzon_status bzon_encode(const bzon_almanac *a, const bzon_value *root,
     bzon_status st = encode_all(&c, root, z, out);
     for (size_t i = 0; i < c.zn; i++) bzon_buffer_free(&c.zv[i]);
     if (c.zv) al->free(al->ctx, c.zv, c.zcap * sizeof *c.zv);
+    if (c.ord) al->free(al->ctx, c.ord, c.ocap * sizeof *c.ord);
     return st;
 }
 

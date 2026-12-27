@@ -145,6 +145,15 @@ static void walk(names *nm, uint32_t off, const char *prefix, const char *field,
         }
         break;
     }
+    case BZON_MAP: {
+        str src = { 0 }, dp = { 0 };
+        s_printf(&src, "%s/values", source);
+        s_printf(&dp, "%s/*", data_path);
+        walk(nm, n->items, prefix, field, src.p, dp.p);
+        free(src.p);
+        free(dp.p);
+        break;
+    }
     case BZON_ENUM:
         if (nm->nenum == nm->capenum) {
             nm->capenum = nm->capenum ? 2 * nm->capenum : 16;
@@ -510,7 +519,7 @@ static void generate_header(const bzon_almanac *a, const char *input, const char
 
 static const char *const k_types[] = {
     "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-    "enum", "string", "blob", "array", "object", "$ref"
+    "enum", "string", "blob", "array", "object", "$ref", "map"
 };
 
 static void describe(str *out, const bzon_almanac *a, const bzal_node *n) {

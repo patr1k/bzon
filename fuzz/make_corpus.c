@@ -58,12 +58,15 @@ static const struct { const char *file; unsigned alm; } docs[] = {
     { "fuzz/docs/features_min.json", 3 },
     { "fuzz/docs/features_edge.json", 3 },
     { "fuzz/docs/wide.json", 4 },
+    { "tests/data/atlas.json", 5 },
+    { "fuzz/docs/atlas_min.json", 5 },
 };
 
 static const char *const almanacs[] = {
     "samples/employees.almanac.json", "samples/bios.almanac.json", "tests/data/scene.almanac.json",
     "fuzz/almanacs/features.almanac.json", "fuzz/almanacs/wide.almanac.json",
     "tests/data/collide.almanac.json", "tests/data/enum_shared.almanac.json",
+    "tests/data/atlas.almanac.json",
 };
 
 static const char *const json_snippets[] = {

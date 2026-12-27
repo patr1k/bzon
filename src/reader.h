@@ -52,6 +52,31 @@ bzon_status bzr_array_info(const bzon_cursor *c, rd_array *ai, const char **why)
 bzon_status bzr_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i, bzon_cursor *out,
                           const char **why);
 
+/* Layout of a map value (SPEC §6.6). The key table's last entry has been checked against
+ * the map's size, and the value region against the count (packed) or the value table's
+ * last entry. Other table entries are checked as they are read. */
+typedef struct rd_map {
+    uint64_t       n;
+    bool           packed;       /* values are fixed-size: no value table */
+    const uint8_t *ktable;       /* kend[0..n-1] */
+    const uint8_t *vtable;       /* vend[0..n-1], NULL if packed */
+    const uint8_t *keys;         /* key region */
+    uint64_t       keys_size;
+    const uint8_t *values;       /* value region */
+    uint64_t       values_size;
+} rd_map;
+
+bzon_status bzr_map_info(const bzon_cursor *c, rd_map *mi, const char **why);
+bzon_status bzr_map_key(const bzon_cursor *c, const rd_map *mi, uint64_t i, const uint8_t **key,
+                       uint64_t *len, const char **why);
+bzon_status bzr_map_value(const bzon_cursor *c, const rd_map *mi, uint64_t i, bzon_cursor *out,
+                         const char **why);
+/* Binary search. BZON_E_NOT_FOUND if the key is absent. */
+bzon_status bzr_map_find(const bzon_cursor *c, const rd_map *mi, const void *key, size_t len,
+                        uint64_t *index, const char **why);
+/* Order of map keys: bytewise, and a key sorts before any longer key it is a prefix of. */
+int bzr_key_cmp(const void *a, size_t alen, const void *b, size_t blen);
+
 /* Next key block of an object, starting at payload offset *pos with the previous
  * identifier *prev (0 at the start). Sets *done at the end of the object. */
 bzon_status bzr_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, const bzal_prop **prop,

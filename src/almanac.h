@@ -41,7 +41,8 @@ enum {
     BZAL_F_COMPRESS     = 1u << 2,  /* string/blob per-value compression */
     BZAL_F_EFF_NULLABLE = 1u << 3,  /* nullable here, or anywhere along this node's $ref chain */
     BZAL_F_INNER_FIXED  = 1u << 4,  /* a non-null value has constant encoded size `size` */
-    BZAL_F_PACKED       = 1u << 5   /* array: every element schema is fixed-size (SPEC §6.5) */
+    BZAL_F_PACKED       = 1u << 5   /* array: every element schema is fixed-size (SPEC §6.5);
+                                       map: the values schema is (SPEC §6.6) */
 };
 
 /* One schema node. 56 bytes, 8-byte aligned. */
@@ -57,6 +58,7 @@ typedef struct bzal_node {
     uint32_t list;            /* object: bzal_prop[count]; array: uint32_t node[count];
                                  enum: uint32_t string[count] */
     uint32_t items;           /* array: items node, 0 = `items: false`;
+                                 map: the values node;
                                  ref: the resolved target node (never itself a ref) */
     uint32_t ref_name;        /* ref: string offset of the $defs name */
     uint32_t hash;            /* object/enum: uint32_t[hash_mask + 1] of (index + 1), 0 = empty */

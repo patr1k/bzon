@@ -1,0 +1,16 @@
+{
+  "stats": { "mp": 30, "hp": 100, "": 7, "hp2": 1, "HP": 65535 },
+  "textures": {
+    "ui/button": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "noise~1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "empty": ""
+  },
+  "labels": { "z": null, "é": "e-acute", "a": "x", "ab": "", "日本": "nihon" },
+  "sprites": {
+    "hero": { "x": -5, "tags": ["player", "animated"] },
+    "bat": { "x": 2 },
+    "slime": { "x": 300, "tags": [] }
+  },
+  "tree": { "r": { "l": {}, "k": { "deep": {} } }, "q": {} },
+  "aliases": { "second": "b", "first": "a" }
+}

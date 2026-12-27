@@ -228,7 +228,7 @@ typedef struct insp {
 
 static const char *const k_types[] = {
     "bool", "u8", "s8", "u16", "s16", "u32", "s32", "u64", "s64", "f16", "f32", "f64",
-    "enum", "string", "blob", "array", "object", "$ref"
+    "enum", "string", "blob", "array", "object", "$ref", "map"
 };
 
 /* A short, quoted preview of text: at most `max` bytes, cut on a UTF-8 boundary. */
@@ -331,12 +331,16 @@ static void line(const insp *x, bzon_cursor c, const char *desc) {
 static void inspect_value(insp *x, bzon_cursor c, long depth, uint16_t key_id) {
     str d = { 0 };
     const bzal_node *t = cur_node(&c);
-    bool container = (t->type == BZON_ARRAY || t->type == BZON_OBJECT) && !bzon_cursor_is_null(c);
+    bool container = (t->type == BZON_ARRAY || t->type == BZON_OBJECT || t->type == BZON_MAP) &&
+                     !bzon_cursor_is_null(c);
     if (container) {
         uint64_t n = bzon_cursor_count(c);
         if (t->type == BZON_ARRAY)
             s_printf(&d, "array, %llu element%s, %s", (unsigned long long)n, n == 1 ? "" : "s",
                      (t->flags & BZAL_F_PACKED) ? "packed" : "offset table");
+        else if (t->type == BZON_MAP)
+            s_printf(&d, "map, %llu entr%s, %s", (unsigned long long)n, n == 1 ? "y" : "ies",
+                     (t->flags & BZAL_F_PACKED) ? "packed values" : "value table");
         else
             s_puts(&d, "object");
     } else {
@@ -348,11 +352,37 @@ static void inspect_value(insp *x, bzon_cursor c, long depth, uint16_t key_id) {
     if (!container || (x->depth >= 0 && depth >= x->depth)) return;
 
     size_t saved = x->path.n;
-    bzon_iter it = bzon_iter_begin(c);
     const char *key;
     bzon_cursor v;
     long shown = 0;
     uint64_t index = 0;
+    if (t->type == BZON_MAP) {
+        uint64_t n = bzon_cursor_count(c);
+        size_t len;
+        for (; index < n && bzon_cursor_map_entry(c, index, &key, &len, &v) == BZON_OK; index++) {
+            if (shown >= x->items) {
+                printf("%8s %8s  %-30s  ... %llu more entr%s\n", "", "", "",
+                       (unsigned long long)(n - index), n - index == 1 ? "y" : "ies");
+                break;
+            }
+            x->path.n = saved;
+            if (x->path.p) x->path.p[saved] = '\0';
+            s_putn(&x->path, "/", 1);
+            for (size_t i = 0; i < len; i++) {
+                if (key[i] == '~') s_puts(&x->path, "~0");
+                else if (key[i] == '/') s_puts(&x->path, "~1");
+                else if ((unsigned char)key[i] < 0x20 || key[i] == 0x7F)
+                    s_printf(&x->path, "\\x%02x", (unsigned char)key[i]);
+                else s_putn(&x->path, key + i, 1);
+            }
+            inspect_value(x, v, depth + 1, 0);
+            shown++;
+        }
+        x->path.n = saved;
+        if (x->path.p) x->path.p[saved] = '\0';
+        return;
+    }
+    bzon_iter it = bzon_iter_begin(c);
     while (bzon_iter_next(&it, &key, &v)) {
         if (t->type == BZON_ARRAY && shown >= x->items) {
             uint64_t rest = bzon_cursor_count(c) - index;

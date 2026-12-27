@@ -49,6 +49,7 @@ typedef struct bzon_path {
 
 void bzon_path_raw(bzon_path *p, const char *s);
 void bzon_path_segment(bzon_path *p, const char *seg);   /* "/" + escaped segment */
+void bzon_path_segment_n(bzon_path *p, const char *seg, size_t len);
 void bzon_path_index(bzon_path *p, size_t i);            /* "/" + decimal index */
 void bzon_path_restore(bzon_path *p, size_t len);
 
@@ -58,6 +59,7 @@ typedef struct bzon_frame {
     const struct bzon_frame *up;
     const char              *key;     /* object member name, or NULL for an array index */
     size_t                   index;
+    bool                     sized;   /* key is a map key of `index` bytes, not NUL-terminated */
 } bzon_frame;
 
 void bzon_frame_path(const bzon_frame *f, bzon_path *p);

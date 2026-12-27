@@ -136,6 +136,97 @@ bzon_status bzr_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i,
     return bzr_value(r, n, ai->region + start, ai->region + stop, false, out, &next, why);
 }
 
+/* ---- Maps (SPEC §6.6) ------------------------------------------------------ */
+
+int bzr_key_cmp(const void *a, size_t alen, const void *b, size_t blen) {
+    size_t n = alen < blen ? alen : blen;
+    int d = n ? memcmp(a, b, n) : 0;
+    return d ? d : (alen > blen) - (alen < blen);
+}
+
+bzon_status bzr_map_info(const bzon_cursor *c, rd_map *mi, const char **why) {
+    const bzon_reader *r = c->reader;
+    const bzal_node *t = cur_node(c);
+    unsigned w = r->w;
+    if (c->size < w) return bad(why, "map is truncated");
+    const uint8_t *p = c->payload + w;
+    uint64_t rest = c->size - w;
+    mi->n = bzon_get_le(c->payload, w);
+    mi->packed = (t->flags & BZAL_F_PACKED) != 0;
+    unsigned tables = mi->packed ? 1u : 2u;
+    if (mi->n > rest / (tables * w)) return bad(why, "offset tables extend past the map");
+    mi->ktable = p;
+    mi->vtable = mi->packed ? NULL : p + mi->n * w;
+    mi->keys = p + mi->n * w * tables;
+    rest -= mi->n * w * tables;
+    mi->keys_size = mi->n ? bzon_get_le(mi->ktable + (mi->n - 1) * w, w) : 0;
+    if (mi->keys_size > rest) return bad(why, "keys extend past the map");
+    mi->values = mi->keys + mi->keys_size;
+    mi->values_size = rest - mi->keys_size;
+    if (mi->packed) {
+        uint64_t s = bzal_node_at(r->a, t->items)->size;
+        /* n * s == values_size, without overflow */
+        if (s ? (mi->values_size % s != 0 || mi->values_size / s != mi->n) : mi->values_size != 0)
+            return bad(why, "map size does not match its entry count");
+    } else {
+        uint64_t last = mi->n ? bzon_get_le(mi->vtable + (mi->n - 1) * w, w) : 0;
+        if (last != mi->values_size) return bad(why, "last value-table entry does not match the values");
+    }
+    return BZON_OK;
+}
+
+bzon_status bzr_map_key(const bzon_cursor *c, const rd_map *mi, uint64_t i, const uint8_t **key,
+                       uint64_t *len, const char **why) {
+    if (i >= mi->n) return BZON_E_RANGE;
+    unsigned w = c->reader->w;
+    uint64_t start = i ? bzon_get_le(mi->ktable + (i - 1) * w, w) : 0;
+    uint64_t stop = bzon_get_le(mi->ktable + i * w, w);
+    if (start > stop || stop > mi->keys_size) return bad(why, "key table is not non-decreasing");
+    *key = mi->keys + start;
+    *len = stop - start;
+    return BZON_OK;
+}
+
+bzon_status bzr_map_value(const bzon_cursor *c, const rd_map *mi, uint64_t i, bzon_cursor *out,
+                         const char **why) {
+    if (i >= mi->n) return BZON_E_RANGE;
+    const bzon_reader *r = c->reader;
+    const bzal_node *n = bzal_node_at(r->a, cur_node(c)->items);
+    if (mi->packed) {
+        out->reader = r;
+        out->schema = bzal_resolve(r->a, n);
+        out->payload = mi->values + i * n->size;
+        out->size = n->size;
+        out->flags = 0;
+        return BZON_OK;
+    }
+    unsigned w = r->w;
+    uint64_t start = i ? bzon_get_le(mi->vtable + (i - 1) * w, w) : 0;
+    uint64_t stop = bzon_get_le(mi->vtable + i * w, w);
+    if (start > stop || stop > mi->values_size) return bad(why, "value table is not non-decreasing");
+    const uint8_t *next;
+    return bzr_value(r, n, mi->values + start, mi->values + stop, false, out, &next, why);
+}
+
+bzon_status bzr_map_find(const bzon_cursor *c, const rd_map *mi, const void *key, size_t len,
+                        uint64_t *index, const char **why) {
+    uint64_t lo = 0, hi = mi->n;
+    while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2, klen;
+        const uint8_t *k;
+        bzon_status st = bzr_map_key(c, mi, mid, &k, &klen, why);
+        if (st != BZON_OK) return st;
+        int d = bzr_key_cmp(k, (size_t)klen, key, len);
+        if (d == 0) {
+            *index = mid;
+            return BZON_OK;
+        }
+        if (d < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return BZON_E_NOT_FOUND;
+}
+
 bzon_status bzr_obj_next(const bzon_cursor *c, uint64_t *pos, uint32_t *prev, const bzal_prop **prop,
                         bzon_cursor *val, bool *done, const char **why) {
     const bzon_reader *r = c->reader;
@@ -406,10 +497,49 @@ static bzon_status key_by_name(const bzon_cursor *obj, const char *key, size_t l
     return key_by_id(obj, bzal_props(a, cur_node(obj))[i].id, out);
 }
 
+static bzon_status map_get(const bzon_cursor *map, const char *key, size_t len, bzon_cursor *out) {
+    rd_map mi;
+    uint64_t i;
+    const char *why;
+    bzon_status st = bzr_map_info(map, &mi, &why);
+    if (st == BZON_OK) st = bzr_map_find(map, &mi, key, len, &i, &why);
+    bzon_cursor v;   /* `out` may be `map` itself */
+    if (st == BZON_OK) st = bzr_map_value(map, &mi, i, &v, &why);
+    if (st == BZON_OK) *out = v;
+    return st;
+}
+
 bzon_status bzon_cursor_key(bzon_cursor obj, const char *key, bzon_cursor *out) {
-    bzon_status st = want(&obj, BZON_OBJECT);
+    bool map = valid(&obj) && cur_node(&obj)->type == BZON_MAP;
+    bzon_status st = want(&obj, map ? BZON_MAP : BZON_OBJECT);
     if (st == BZON_OK && (!key || !out)) st = BZON_E_ARG;
-    return st == BZON_OK ? key_by_name(&obj, key, strlen(key), out) : st;
+    if (st != BZON_OK) return st;
+    return map ? map_get(&obj, key, strlen(key), out) : key_by_name(&obj, key, strlen(key), out);
+}
+
+bzon_status bzon_cursor_map_get(bzon_cursor map, const char *key, size_t key_len, bzon_cursor *out) {
+    bzon_status st = want(&map, BZON_MAP);
+    if (st == BZON_OK && ((!key && key_len) || !out)) st = BZON_E_ARG;
+    return st == BZON_OK ? map_get(&map, key, key_len, out) : st;
+}
+
+bzon_status bzon_cursor_map_entry(bzon_cursor map, uint64_t index, const char **key, size_t *key_len,
+                                  bzon_cursor *value) {
+    bzon_status st = want(&map, BZON_MAP);
+    if (st != BZON_OK) return st;
+    rd_map mi;
+    const char *why;
+    const uint8_t *k;
+    uint64_t klen;
+    bzon_cursor v;
+    st = bzr_map_info(&map, &mi, &why);
+    if (st == BZON_OK) st = bzr_map_key(&map, &mi, index, &k, &klen, &why);
+    if (st == BZON_OK && value) st = bzr_map_value(&map, &mi, index, &v, &why);
+    if (st != BZON_OK) return st;
+    if (key) *key = (const char *)k;
+    if (key_len) *key_len = (size_t)klen;   /* within the buffer, so it fits */
+    if (value) *value = v;
+    return BZON_OK;
 }
 
 bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out) {
@@ -431,6 +561,10 @@ bzon_status bzon_cursor_index(bzon_cursor arr, uint64_t index, bzon_cursor *out)
 uint64_t bzon_cursor_count(bzon_cursor arr) {
     rd_array ai;
     const char *why;
+    if (want(&arr, BZON_MAP) == BZON_OK) {
+        rd_map mi;
+        return bzr_map_info(&arr, &mi, &why) == BZON_OK ? mi.n : 0;
+    }
     if (want(&arr, BZON_ARRAY) != BZON_OK || bzr_array_info(&arr, &ai, &why) != BZON_OK) return 0;
     return ai.n;
 }
@@ -448,7 +582,9 @@ bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *ou
         if (c.flags & CUR_NULL) return BZON_E_TYPE;
         bzon_status st;
         bzon_type type = (bzon_type)cur_node(&c)->type;
-        if (type == BZON_OBJECT) {
+        if (type == BZON_OBJECT || type == BZON_MAP) {
+            bzon_status (*get)(const bzon_cursor *, const char *, size_t, bzon_cursor *) =
+                type == BZON_MAP ? map_get : key_by_name;
             const char *key = seg;
             char *buf = stack;
             if (escaped) {
@@ -464,10 +600,10 @@ bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *ou
                         buf[n++] = seg[++i] == '0' ? '~' : '/';
                     else ok = false;
                 }
-                st = ok ? key_by_name(&c, buf, n, &c) : BZON_E_ARG;
+                st = ok ? get(&c, buf, n, &c) : BZON_E_ARG;
                 if (buf != stack) c.reader->alloc.free(c.reader->alloc.ctx, buf, len);
             } else {
-                st = key_by_name(&c, key, len, &c);
+                st = get(&c, key, len, &c);
             }
         } else if (type == BZON_ARRAY) {
             uint64_t i = 0;

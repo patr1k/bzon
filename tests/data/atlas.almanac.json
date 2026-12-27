@@ -1,0 +1,26 @@
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "test/atlas-v1",
+  "description": "Maps in every layout",
+  "$defs": {
+    "tree": { "type": "map", "values": { "$ref": "#/$defs/tree" } }
+  },
+  "type": "object",
+  "properties": {
+    "stats":    { "type": "map", "values": { "type": "u16" }, "required": true },
+    "textures": { "type": "map", "max_length": 64, "values": { "type": "blob", "compress": true } },
+    "labels":   { "type": "map", "values": { "type": "string", "nullable": true } },
+    "sprites": {
+      "type": "map",
+      "values": {
+        "type": "object",
+        "properties": {
+          "x":    { "type": "s16", "required": true },
+          "tags": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "tree":    { "$ref": "#/$defs/tree" },
+    "aliases": { "type": "map", "nullable": true, "values": { "enum": ["a", "b"] } }
+  }
+}

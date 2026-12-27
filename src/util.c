@@ -185,13 +185,18 @@ void bzon_path_raw(bzon_path *p, const char *s) {
     p->s[p->len] = '\0';
 }
 
-void bzon_path_segment(bzon_path *p, const char *seg) {
+void bzon_path_segment_n(bzon_path *p, const char *seg, size_t len) {
     bzon_path_raw(p, "/");
-    for (; seg && *seg; seg++) {
-        if (*seg == '~') bzon_path_raw(p, "~0");
-        else if (*seg == '/') bzon_path_raw(p, "~1");
-        else { char ch[2] = { *seg, 0 }; bzon_path_raw(p, ch); }
+    for (size_t i = 0; i < len; i++) {
+        if (seg[i] == '~') bzon_path_raw(p, "~0");
+        else if (seg[i] == '/') bzon_path_raw(p, "~1");
+        else if (seg[i] == '\0') bzon_path_raw(p, "?");   /* a path is a C string */
+        else { char ch[2] = { seg[i], 0 }; bzon_path_raw(p, ch); }
     }
+}
+
+void bzon_path_segment(bzon_path *p, const char *seg) {
+    bzon_path_segment_n(p, seg, seg ? strlen(seg) : 0);
 }
 
 void bzon_path_index(bzon_path *p, size_t i) {
@@ -203,7 +208,8 @@ void bzon_path_index(bzon_path *p, size_t i) {
 void bzon_frame_path(const bzon_frame *f, bzon_path *p) {
     if (!f) return;
     bzon_frame_path(f->up, p);
-    if (f->key) bzon_path_segment(p, f->key);
+    if (f->key && f->sized) bzon_path_segment_n(p, f->key, f->index);
+    else if (f->key) bzon_path_segment(p, f->key);
     else bzon_path_index(p, f->index);
 }
 

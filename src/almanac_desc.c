@@ -94,7 +94,7 @@ static const bzon_schema *rd_node(rd *r, uint32_t off, unsigned depth) {
 
     bzal_node n;
     memcpy(&n, r->b + off, sizeof n);
-    if (n.type > BZON_REF) { bad(r, "node %u has unknown type %u", off, n.type); return NULL; }
+    if (n.type > BZON_MAP) { bad(r, "node %u has unknown type %u", off, n.type); return NULL; }
 
     bzon_schema *s = (bzon_schema *)zalloc(r, 1, sizeof *s);
     if (!s) return NULL;
@@ -158,6 +158,9 @@ static const bzon_schema *rd_node(rd *r, uint32_t off, unsigned depth) {
     case BZON_REF:
         s->ref = rd_str(r, n.ref_name, "$ref name");
         if (!s->ref && r->status == BZON_OK) bad(r, "$ref node %u has no target name", off);
+        break;
+    case BZON_MAP:
+        s->values = rd_node(r, n.items, depth + 1);
         break;
     default:
         break;

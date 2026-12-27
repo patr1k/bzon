@@ -1,6 +1,6 @@
 /*
  * Lazy reading: open without validation and touch everything through cursors (every
- * accessor, iteration, lookups by name, id, index and path). Nothing may crash or read
+ * accessor, iteration, lookups by name, id, index, map key and path). Nothing may crash or read
  * out of bounds. Then, if the container passes full validation, the same walk must
  * never report a malformed container, and lookups must agree with iteration.
  * Selector flags: 0x08 verify the checksum, 0x10 max_uncompressed_size 4096.
@@ -27,6 +27,62 @@ static void ok_status(const walk *w, bzon_status st) {
 
 static bool same_value(bzon_cursor a, bzon_cursor b) {
     return a.payload == b.payload && a.size == b.size && a.schema == b.schema && a.flags == b.flags;
+}
+
+static void visit(walk *w, bzon_cursor c, unsigned depth);
+
+/* A map: entries by index, each found again by its key, in strictly ascending order. */
+static void visit_map(walk *w, bzon_cursor c, unsigned depth, bool null) {
+    bzon_cursor v, again;
+    const char *key, *prev = NULL;
+    size_t len, prev_len = 0;
+    bzon_iter it = bzon_iter_begin(c);   /* maps have no iterator */
+    FZ_CHECK(!bzon_iter_next(&it, NULL, NULL) && bzon_iter_status(&it) == BZON_E_TYPE);
+    uint64_t count = bzon_cursor_count(c);
+    if (null) {
+        FZ_CHECK(count == 0);
+        FZ_CHECK(bzon_cursor_map_get(c, "a", 1, &v) == BZON_E_TYPE);
+        FZ_CHECK(bzon_cursor_map_entry(c, 0, &key, &len, &v) == BZON_E_TYPE);
+        return;
+    }
+    for (uint64_t i = 0; i < count && w->budget > 0; i++) {
+        bzon_status st = bzon_cursor_map_entry(c, i, &key, &len, &v);
+        ok_status(w, st);
+        if (w->validated) FZ_CHECK(st == BZON_OK);
+        if (st != BZON_OK) {
+            ok_status(w, bzon_cursor_map_entry(c, i, &key, &len, NULL));   /* the key alone */
+            continue;
+        }
+        bzon_status gs = bzon_cursor_map_get(c, key, len, &again);
+        ok_status(w, gs);
+        if (w->validated) {
+            FZ_CHECK(gs == BZON_OK && same_value(v, again));
+            if (prev) {
+                size_t m = len < prev_len ? len : prev_len;
+                int d = m ? memcmp(prev, key, m) : 0;
+                FZ_CHECK(d < 0 || (d == 0 && prev_len < len));
+            }
+            prev = key;
+            prev_len = len;
+        }
+        visit(w, v, depth + 1);
+    }
+    if (w->validated && w->budget > 0)
+        FZ_CHECK(bzon_cursor_map_entry(c, count, &key, &len, &v) == BZON_E_RANGE);
+
+    /* Lookups the data did not suggest. */
+    char probe[4];
+    for (int k = 0; k < 3; k++) {
+        size_t n = next_byte(w) % (sizeof probe + 1);
+        for (size_t i = 0; i < n; i++) probe[i] = (char)next_byte(w);
+        ok_status(w, bzon_cursor_map_get(c, probe, n, &again));
+        ok_status(w, bzon_cursor_map_entry(c, next_byte(w), &key, &len, &again));
+    }
+    ok_status(w, bzon_cursor_key(c, "hp", &again));
+    ok_status(w, bzon_cursor_path(c, "/hero/tags/0", &again));
+    ok_status(w, bzon_cursor_path(c, "/r/k/deep", &again));
+    FZ_CHECK(bzon_cursor_index(c, 0, &again) == BZON_E_TYPE);
+    FZ_CHECK(bzon_cursor_key_id(c, 1, &again) == BZON_E_TYPE);
 }
 
 static void visit(walk *w, bzon_cursor c, unsigned depth) {
@@ -74,6 +130,10 @@ static void visit(walk *w, bzon_cursor c, unsigned depth) {
         }
     }
 
+    if (t == BZON_MAP) {
+        visit_map(w, c, depth, null);
+        return;
+    }
     if (t != BZON_ARRAY && t != BZON_OBJECT) return;
     if (null) {
         bzon_iter nit = bzon_iter_begin(c);
@@ -121,6 +181,8 @@ static void visit(walk *w, bzon_cursor c, unsigned depth) {
     ok_status(w, bzon_cursor_key(c, "name", &again));
     ok_status(w, bzon_cursor_path(c, "/0/employee/name", &again));
     ok_status(w, bzon_cursor_path(c, "/tree/kids/1/next/v", &again));
+    ok_status(w, bzon_cursor_path(c, "/sprites/hero/x", &again));
+    ok_status(w, bzon_cursor_path(c, "/textures/ui~1button", &again));
 }
 
 static void walk_reader(const bzon_almanac *a, const uint8_t *data, size_t size, const bzon_decode_opts *o,

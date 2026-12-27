@@ -457,7 +457,7 @@ static bzon_status write_tree(json_writer *w, const bzon_frame *f, const bzon_va
         if (v->kind == BZON_KIND_ARRAY) {
             bzj_begin_array(w);
             for (size_t i = 0; i < v->u.arr.count; i++) {
-                bzon_frame ef = { f, NULL, i };
+                bzon_frame ef = { f, NULL, i, false };
                 bzon_status st = write_tree(w, &ef, v->u.arr.items[i], depth + 1, err);
                 if (st != BZON_OK) return st;
             }
@@ -466,7 +466,7 @@ static bzon_status write_tree(json_writer *w, const bzon_frame *f, const bzon_va
             bzj_begin_object(w);
             for (size_t i = 0; i < v->u.obj.count; i++) {
                 const bzv_member *m = &v->u.obj.m[i];
-                bzon_frame mf = { f, m->key, 0 };
+                bzon_frame mf = { f, m->key, 0, false };
                 bzj_key(w, m->key, m->key_len);
                 bzon_status st = write_tree(w, &mf, m->val, depth + 1, err);
                 if (st != BZON_OK) return st;

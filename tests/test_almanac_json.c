@@ -270,8 +270,9 @@ static void test_round_trips(void) {
     round_trip(ex2_json, sizeof ex2_json - 1);
     round_trip(ex3_json, sizeof ex3_json - 1);
     round_trip(features_json, sizeof features_json - 1);
-    static const char *const samples[] = { "samples/bios.almanac.json", "samples/employees.almanac.json" };
-    for (size_t i = 0; i < 2; i++) {
+    static const char *const samples[] = { "samples/bios.almanac.json", "samples/employees.almanac.json",
+                                           "tests/data/atlas.almanac.json" };
+    for (size_t i = 0; i < 3; i++) {
         size_t len = 0;
         char *text = read_file(samples[i], &len);
         CHECK(text);
@@ -793,8 +794,9 @@ static void test_byte_order(void) {
     check_coverage(ex2_json, sizeof ex2_json - 1);
     check_coverage(ex3_json, sizeof ex3_json - 1);
     check_coverage(features_json, sizeof features_json - 1);
-    const char *names[] = { "samples/employees.almanac.json", "samples/bios.almanac.json" };
-    for (int k = 0; k < 2; k++) {
+    const char *names[] = { "samples/employees.almanac.json", "samples/bios.almanac.json",
+                            "tests/data/atlas.almanac.json" };
+    for (int k = 0; k < 3; k++) {
         size_t n;
         char *t = read_file(names[k], &n);
         CHECK(t);

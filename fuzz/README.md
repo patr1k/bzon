@@ -6,7 +6,7 @@ checks invariants, so a wrong answer is caught as well as a crash:
 | Target | Input | Checks |
 |---|---|---|
 | `fuzz_decode` | selector byte + container | Validation at open reports exactly what `bzon_decode` reports (status, message, path, offset). `bzon_decode_json` agrees with `bzon_decode` + `bzon_json_write`. A decoded tree re-encodes, decodes to the same JSON, and re-encodes to the same bytes. |
-| `fuzz_reader` | selector byte + container | Lazy cursors on unvalidated data: every accessor, iteration, lookups by name, id, index and path. Once the container passes validation, no cursor call reports a malformed container, and lookups agree with iteration. |
+| `fuzz_reader` | selector byte + container | Lazy cursors on unvalidated data: every accessor, iteration, lookups by name, id, index, map key and path. Once the container passes validation, no cursor call reports a malformed container, lookups agree with iteration, and map entries are in key order. |
 | `fuzz_encode` | selector byte + JSON | Whatever encodes decodes (UTF-8 checked). Encoding the decoded JSON gives the same bytes. |
 | `fuzz_almanac_json` | JSON almanac | Round trips through JSON (compact and pretty), `.bzal` (loaded as untrusted) and a C description all give the same block. |
 | `fuzz_bzal` | `.bzal` file | What loads saves back to the same bytes, and its JSON form compiles to the same almanac. |
@@ -16,10 +16,11 @@ checks invariants, so a wrong answer is caught as well as a crash:
 its CRC-32 recomputed. Without the second run, almost every mutation would only test
 the checksum.
 
-The selector byte's low three bits pick one of five almanacs: the two samples, the scene
-graph from SPEC §4.7, `almanacs/features.almanac.json` (every type and layout) and
-`almanacs/wide.almanac.json` (2-byte key ids). The others are target-specific flags,
-described at the top of each target.
+The selector byte's low three bits pick one of six almanacs: the two samples, the scene
+graph from SPEC §4.7, `almanacs/features.almanac.json` (every scalar type and array
+layout), `almanacs/wide.almanac.json` (2-byte key ids) and
+`tests/data/atlas.almanac.json` (maps in every layout). The others are target-specific
+flags, described at the top of each target.
 
 ## Running
 

@@ -86,7 +86,7 @@ static bool walk_array(walker *k, const bzon_frame *f, const bzon_cursor *c, uns
     if (k->mode == WALK_TREE && !made(k, bzon_new_array(k->doc), &arr)) return false;
     if (k->mode == WALK_JSON) bzj_begin_array(k->jw);
     for (uint64_t i = 0; i < ai.n; i++) {
-        bzon_frame ef = { f, NULL, (size_t)i };
+        bzon_frame ef = { f, NULL, (size_t)i, false };
         bzon_cursor e;
         bzon_value *v = NULL;
         if (!check(k, &ef, c, bzr_array_elem(c, &ai, i, &e, &why), &why) ||
@@ -121,7 +121,7 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
         }
         if (done) break;
         const char *name = bzal_str(a, prop->name);
-        bzon_frame pf = { f, name, 0 };
+        bzon_frame pf = { f, name, 0, false };
         if (k->mode == WALK_JSON) bzj_key(k->jw, name, bzal_str_len(a, prop->name));
         bzon_value *val = NULL;
         if (!walk(k, &pf, v, depth + 1, &val)) return false;
@@ -135,6 +135,45 @@ static bool walk_object(walker *k, const bzon_frame *f, const bzon_cursor *c, un
             if (props[i].required && !has_key(c, props[i].id))
                 return wfail(k, f, c, BZON_E_FORMAT, "malformed container: missing required property \"%s\"",
                              bzal_str(a, props[i].name));
+    }
+    if (k->mode == WALK_JSON) bzj_end_object(k->jw);
+    *out = obj;
+    return true;
+}
+
+/* A map: beyond the layout, keys must be strictly ascending (SPEC §6.6). */
+static bool walk_map(walker *k, const bzon_frame *f, const bzon_cursor *c, unsigned depth,
+                     bzon_value **out) {
+    const char *why = "";
+    rd_map mi;
+    if (!check(k, f, c, bzr_map_info(c, &mi, &why), &why)) return false;
+    bzon_value *obj = NULL;
+    if (k->mode == WALK_TREE && !made(k, bzon_new_object(k->doc), &obj)) return false;
+    if (k->mode == WALK_JSON) bzj_begin_object(k->jw);
+    const uint8_t *prev = NULL;
+    uint64_t prev_len = 0;
+    for (uint64_t i = 0; i < mi.n; i++) {
+        const uint8_t *key;
+        uint64_t len;
+        if (!check(k, f, c, bzr_map_key(c, &mi, i, &key, &len, &why), &why)) return false;
+        bzon_frame ef = { f, (const char *)key, (size_t)len, true };
+        bzon_cursor at = *c;
+        at.payload = key;   /* point errors about a key at the key */
+        if (i && bzr_key_cmp(prev, (size_t)prev_len, key, (size_t)len) >= 0)
+            return wfail(k, &ef, &at, BZON_E_FORMAT, "malformed container: map keys are %s",
+                         prev_len == len && memcmp(prev, key, (size_t)len) == 0 ? "repeated" : "out of order");
+        if (k->utf8 && !bzon_utf8_valid(key, (size_t)len))
+            return wfail(k, &ef, &at, BZON_E_FORMAT, "malformed container: map key is not valid UTF-8");
+        prev = key;
+        prev_len = len;
+        bzon_cursor e;
+        bzon_value *v = NULL;
+        if (k->mode == WALK_JSON) bzj_key(k->jw, (const char *)key, (size_t)len);
+        if (!check(k, &ef, c, bzr_map_value(c, &mi, i, &e, &why), &why) ||
+            !walk(k, &ef, e, depth + 1, &v))
+            return false;
+        if (obj && bzv_object_set(obj, (const char *)key, (size_t)len, v) != BZON_OK)
+            return made(k, NULL, out);
     }
     if (k->mode == WALK_JSON) bzj_end_object(k->jw);
     *out = obj;
@@ -248,9 +287,11 @@ static bool walk(walker *k, const bzon_frame *f, bzon_cursor c, unsigned depth, 
         return walk_bytes(k, f, &c, out);
     case BZON_ARRAY:
     case BZON_OBJECT:
+    case BZON_MAP:
         if (depth >= k->r->max_depth)
             return wfail(k, f, &c, BZON_E_LIMIT, "nesting is deeper than %u", k->r->max_depth);
         return t->type == BZON_ARRAY ? walk_array(k, f, &c, depth, out)
+             : t->type == BZON_MAP   ? walk_map(k, f, &c, depth, out)
                                      : walk_object(k, f, &c, depth, out);
     case BZON_REF:
         break;

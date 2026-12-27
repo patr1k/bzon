@@ -22,7 +22,7 @@ extern "C" {
 #define BZON_VERSION_MAJOR 1
 #define BZON_VERSION_MINOR 0
 #define BZON_VERSION_PATCH 0
-#define BZON_VERSION_PRERELEASE "-rc1"
+#define BZON_VERSION_PRERELEASE "-rc2"
 
 /* Marks the public functions. BZON_SHARED is defined for a shared libbzon and the code
  * that uses it (the CMake target does both); BZON_BUILDING only inside the library. */
@@ -45,7 +45,7 @@ extern "C" {
 
 /* Layout version of the compiled almanac block (.bzal files, generated headers).
  * Bumped whenever the in-memory layout changes. */
-#define BZON_ALMANAC_LAYOUT_VERSION 2
+#define BZON_ALMANAC_LAYOUT_VERSION 3
 
 /* Alignment specifier usable from C11 and C++11. */
 #if defined(__cplusplus)
@@ -132,7 +132,8 @@ typedef enum bzon_type {
     BZON_BOOL, BZON_U8, BZON_S8, BZON_U16, BZON_S16, BZON_U32, BZON_S32,
     BZON_U64, BZON_S64, BZON_F16, BZON_F32, BZON_F64,
     BZON_ENUM, BZON_STRING, BZON_BLOB, BZON_ARRAY, BZON_OBJECT,
-    BZON_REF                         /* reference to an entry in bzon_almanac_desc.defs */
+    BZON_REF,                        /* reference to an entry in bzon_almanac_desc.defs */
+    BZON_MAP                         /* string keys chosen by the data -> values of one schema */
 } bzon_type;
 
 typedef struct bzon_schema bzon_schema;
@@ -157,7 +158,7 @@ struct bzon_schema {
     bool        nullable;
     bool        has_length;          /* `length` is exact: string/blob bytes or array count */
     uint64_t    length;
-    uint64_t    max_length;          /* hint only; 0 = unspecified */
+    uint64_t    max_length;          /* hint only; 0 = unspecified (map: number of entries) */
     bool        compress;            /* string/blob: allow per-value compression (SPEC §6.3) */
     const char *description;         /* may be NULL */
 
@@ -176,6 +177,9 @@ struct bzon_schema {
 
     /* BZON_REF: the name of an entry in bzon_almanac_desc.defs */
     const char *ref;
+
+    /* BZON_MAP: the schema of every value (SPEC §6.6). Keys are always strings. */
+    const bzon_schema *values;
 };
 
 typedef struct bzon_def {
@@ -295,7 +299,8 @@ BZON_API bzon_value *bzon_new_array (bzon_doc *d);
 BZON_API bzon_value *bzon_new_object(bzon_doc *d);
 
 /* Add a value to an array, or set an object member (replacing an existing member of the
- * same name in its original position). Both values must belong to the same doc. A value
+ * same name in its original position). A map (BZON_MAP) is built as an object too: its
+ * members are the entries, in any order. Both values must belong to the same doc. A value
  * may be added in several places, but must not contain itself.
  * Errors: BZON_E_ARG (NULL, other doc, or v == container; BZON_E_NOMEM instead if the
  * doc has failed), BZON_E_TYPE (container has the wrong kind), BZON_E_NOMEM. */
@@ -431,13 +436,28 @@ BZON_API bzon_type   bzon_cursor_type(bzon_cursor c);       /* the schema's type
 BZON_API bool        bzon_cursor_is_null(bzon_cursor c);
 
 /* Navigation. BZON_E_NOT_FOUND for an absent key (or one the almanac doesn't have),
- * BZON_E_RANGE for an index out of bounds, BZON_E_TYPE on the wrong type or on null. */
+ * BZON_E_RANGE for an index out of bounds, BZON_E_TYPE on the wrong type or on null.
+ * bzon_cursor_key also looks up an entry of a map. */
 BZON_API bzon_status bzon_cursor_key   (bzon_cursor obj, const char *key, bzon_cursor *out);
 BZON_API bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *out);
 BZON_API bzon_status bzon_cursor_index (bzon_cursor arr, uint64_t index, bzon_cursor *out);
-BZON_API uint64_t    bzon_cursor_count (bzon_cursor arr);   /* element count; 0 for non-arrays or on error */
+/* Elements of an array or entries of a map; 0 for other types or on error. */
+BZON_API uint64_t    bzon_cursor_count (bzon_cursor arr);
 
-/* RFC 6901 JSON pointer from c, e.g. "/41/firstName". "" is c itself. */
+/* Maps (SPEC §6.6). Keys are UTF-8 bytes, compared bytewise, and may contain NUL.
+ * bzon_cursor_map_get finds a key by binary search: O(log N) key comparisons, and no
+ * value is touched. BZON_E_NOT_FOUND if the map has no such key.
+ * bzon_cursor_map_entry reads entry `index` (0 <= index < bzon_cursor_count) in O(1);
+ * entries are in ascending key order. `*key` points into the container and is NOT
+ * NUL-terminated. `key`, `key_len` and `value` may each be NULL. BZON_E_RANGE past the
+ * end. */
+BZON_API bzon_status bzon_cursor_map_get  (bzon_cursor map, const char *key, size_t key_len,
+                                           bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_map_entry(bzon_cursor map, uint64_t index, const char **key,
+                                           size_t *key_len, bzon_cursor *value);
+
+/* RFC 6901 JSON pointer from c, e.g. "/41/firstName". "" is c itself. A segment names a
+ * property, an array index or a map key. */
 BZON_API bzon_status bzon_cursor_path(bzon_cursor c, const char *pointer, bzon_cursor *out);
 
 /* Scalars. The integer accessors read any integer type whose value fits the result
@@ -465,7 +485,8 @@ BZON_API void        bzon_free(const bzon_reader *r, void *p, size_t len);
 
 /* Iterate over the present keys of an object (in almanac order) or over the elements of
  * an array. bzon_iter_next returns false at the end or on an error: bzon_iter_status
- * tells them apart. `key` is NULL for arrays. */
+ * tells them apart. `key` is NULL for arrays. Maps are not iterated this way, because
+ * their keys are not NUL-terminated: use bzon_cursor_map_entry. */
 typedef struct bzon_iter {
     bzon_cursor parent;
     uint64_t    pos, index;
@@ -477,7 +498,8 @@ BZON_API bool        bzon_iter_next(bzon_iter *it, const char **key, bzon_cursor
 BZON_API bzon_status bzon_iter_status(const bzon_iter *it);
 
 /* Decode the subtree at c into a value tree in `doc` (fully checked). Enums become their
- * names, unsigned integers UINT, signed INT, floats FLOAT. */
+ * names, unsigned integers UINT, signed INT, floats FLOAT, and maps objects whose
+ * members are in key order. */
 BZON_API bzon_status bzon_cursor_to_value(bzon_cursor c, bzon_doc *doc, bzon_value **out);
 
 /* Decode a whole container into a new doc (free with bzon_doc_free). Every byte is

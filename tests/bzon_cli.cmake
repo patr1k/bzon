@@ -128,6 +128,28 @@ if(EXISTS "${WORK}/x.bzon")
     message(FATAL_ERROR "output written despite the error")
 endif()
 
+file(WRITE "${WORK}/atlas_bad.json" "{\"stats\": {\"a/b\": 70000}}")
+# Maps: keys come back sorted, a pointer segment names a key, and inspect lists entries.
+set(MA "${SRC}/tests/data/atlas.almanac.json")
+run(0 "^$" "^$" encode -a "${MA}" "${SRC}/tests/data/atlas.json" -o "${WORK}/m.bzon")
+run(0 "^{\"stats\":{\"\":7,\"HP\":65535,\"hp\":100,\"hp2\":1,\"mp\":30},\"textures\":{\"empty\":\"\",\"noise~1\":"
+    "^$" decode -a "${MA}" "${WORK}/m.bzon")
+run(0 "^$" "^$" decode -a "${MA}" "${WORK}/m.bzon" -o "${WORK}/m.json")
+run(0 "^$" "^$" encode -a "${MA}" "${WORK}/m.json" -o "${WORK}/m2.bzon")
+same("${WORK}/m.bzon" "${WORK}/m2.bzon")
+run(0 "valid \\(" "^$" validate -a "${MA}" "${WORK}/m.bzon" --utf8)
+run(0 "^100\n$" "^$" get -a "${MA}" "${WORK}/m.bzon" /stats/hp)
+run(0 "^7\n$" "^$" get -a "${MA}" "${WORK}/m.bzon" /stats/)
+run(0 "^{\"x\":-5,\"tags\":\\[\"player\",\"animated\"\\]}\n$" "^$" get -a "${MA}" "${WORK}/m.bzon" /sprites/hero)
+run(0 "^\"x\"\n$" "^$" get -a "${MA}" "${WORK}/m.bzon" /labels/a)
+run(0 "^.PNG" "^$" get -a "${MA}" "${WORK}/m.bzon" /textures/ui~1button --raw)
+run(1 "^$" "/stats/nope: no such value" get -a "${MA}" "${WORK}/m.bzon" /stats/nope)
+run(0 " /stats +map, 5 entries, packed values \\(key 1\\)\n.* /stats/HP +u16 65535\n.* /textures +map, 3 entries, value table \\(key 2\\)\n.* /textures/ui~1button +blob,.* /sprites/hero/x +s16 -5 \\(key 5\\)\n.* /tree/r/k/deep +map, 0 entries, value table\n.*\nvalid\n$"
+    "^$" inspect -a "${MA}" "${WORK}/m.bzon")
+run(0 "\\.\\.\\. 3 more entries\n" "^$" inspect -a "${MA}" "${WORK}/m.bzon" --items 2)
+run(1 "^$" "atlas_bad\\.json:1:[0-9]+: error: 70000 does not fit in u16 \\(at /stats/a~1b\\)"
+    encode -a "${MA}" "${WORK}/atlas_bad.json" -o "${WORK}/x.bzon")
+
 # Usage errors.
 run(2 "" "unknown command frob" frob)
 run(2 "" "needs -a ALMANAC" decode "${WORK}/e.bzon")

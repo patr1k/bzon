@@ -13,6 +13,7 @@ bzon_add_test(test_almanac_json)
 bzon_add_test(test_encode)
 bzon_add_test(test_decode)
 bzon_add_test(test_compress)
+bzon_add_test(test_map)
 
 # A static library can't hide its internal functions, so they all need a bz prefix; a
 # shared one must export the public functions and nothing else.
@@ -42,6 +43,8 @@ if(BZON_BUILD_TOOLS)
     bzon_golden_test(golden_bios ${PROJECT_SOURCE_DIR}/samples/bios.almanac.json alm_bios.h alm_bios.h --no-data)
     bzon_golden_test(golden_shared ${CMAKE_CURRENT_SOURCE_DIR}/data/enum_shared.almanac.json
                      alm_shared.h alm_shared.h)
+    bzon_golden_test(golden_atlas ${CMAKE_CURRENT_SOURCE_DIR}/data/atlas.almanac.json
+                     alm_atlas.h alm_atlas.h --no-data)
 
     add_executable(bytes_edit bytes_edit.c)
     add_test(NAME bzon_cli COMMAND ${CMAKE_COMMAND}
