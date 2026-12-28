@@ -1,0 +1,48 @@
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "test/registry-v1",
+  "description": "Maps with integer and enum keys",
+  "$defs": {
+    "element": { "enum": ["fire", "ice", "poison"] }
+  },
+  "type": "object",
+  "properties": {
+    "entities": {
+      "type": "map",
+      "keys": { "type": "u32" },
+      "values": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "required": true },
+          "hp": { "type": "u16" }
+        }
+      },
+      "required": true
+    },
+    "offsets": { "type": "map", "keys": { "type": "s8" }, "values": { "type": "string" } },
+    "resist": { "type": "map", "keys": { "$ref": "#/$defs/element" }, "values": { "type": "f32" } },
+    "weak": { "$ref": "#/$defs/element", "nullable": true },
+    "slots": {
+      "type": "map",
+      "keys": { "enum": ["head", "body", "feet"], "description": "Equipment slot" },
+      "values": { "enum": ["cloth", "iron"] }
+    },
+    "big": {
+      "type": "map",
+      "keys": { "type": "u64" },
+      "values": {
+        "type": "map",
+        "keys": { "type": "s64" },
+        "values": { "type": "bool", "nullable": true }
+      }
+    },
+    "wide": {
+      "type": "map",
+      "keys": { "type": "u16" },
+      "max_length": 8,
+      "nullable": true,
+      "values": { "type": "blob", "compress": true }
+    },
+    "names": { "type": "map", "keys": { "type": "string" }, "values": { "type": "u8" } }
+  }
+}

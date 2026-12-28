@@ -72,6 +72,11 @@ extern const char *const tool_type_names[];
 /* Append a short, quoted preview of text: at most `max` bytes, cut on a UTF-8 boundary. */
 void tool_preview(str *out, const uint8_t *p, size_t n, size_t max);
 
+/* The text form of a map key (SPEC §6.6), from the key cursor that
+ * bzon_cursor_map_entry_at gives: the string itself, an integer in decimal, or an enum
+ * value's name. Integers are written to `num`. False if the key cannot be read. */
+bool tool_map_key_text(bzon_cursor key, char num[24], const char **text, size_t *len);
+
 /* Load a JSON almanac or a .bzal file (checked as untrusted); dies with exit code 1. */
 bzon_almanac *tool_load_almanac(const char *path);
 

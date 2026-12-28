@@ -214,9 +214,6 @@ static void test_invalid_almanacs(void) {
     CHECK_STR(e->path, "/properties/m/values/type");
     e = alm_error("{\"$id\": 1, \"type\": \"map\", \"values\": {\"type\": \"u8\"}, \"length\": 2}");
     CHECK(strstr(e->message, "`length` does not apply to map"));
-    e = alm_error("{\"$id\": 1, \"type\": \"map\", \"values\": {\"type\": \"u8\"}, \"keys\": {\"type\": \"u32\"}}");
-    CHECK(strstr(e->message, "`keys` is reserved"));
-    CHECK_STR(e->path, "/keys");
     e = alm_error("{\"$id\": 1, \"type\": \"map\", \"values\": false}");
     CHECK(strstr(e->message, "a schema must be an object"));
     e = alm_error("{\"$id\": 1, \"type\": \"map\", \"values\": {\"type\": \"u8\"}, \"values\": {\"type\": \"u8\"}}");
@@ -762,22 +759,30 @@ static void walk_lazily(bzon_cursor c, int depth) {
     if (t == BZON_MAP) {
         uint64_t count = bzon_cursor_count(c);
         for (uint64_t i = 0; i < count && i < 64; i++) {
-            if (bzon_cursor_map_entry(c, i, &s, &n, &v) != BZON_OK) continue;
-            bzon_cursor again;
-            (void)bzon_cursor_map_get(c, s, n, &again);
+            bzon_cursor again, key;
+            int64_t ki;
+            uint32_t ke;
+            if (bzon_cursor_map_entry(c, i, &s, &n, &v) == BZON_OK) (void)bzon_cursor_map_get(c, s, n, &again);
+            if (bzon_cursor_map_entry_at(c, i, &key, &v) != BZON_OK) continue;
+            if (bzon_cursor_int(key, &ki) == BZON_OK) (void)bzon_cursor_map_get_int(c, ki, &again);
+            if (bzon_cursor_uint(key, &u) == BZON_OK) (void)bzon_cursor_map_get_uint(c, u, &again);
+            if (bzon_cursor_enum(key, &ke, &s) == BZON_OK) (void)bzon_cursor_map_get(c, s, strlen(s), &again);
+            (void)bzon_cursor_string(key, &s, &n);
             walk_lazily(v, depth + 1);
         }
         (void)bzon_cursor_key(c, "hp", &v);
+        (void)bzon_cursor_key(c, "-1", &v);
+        (void)bzon_cursor_map_get_uint(c, 300, &v);
     } else if (t == BZON_ARRAY || t == BZON_OBJECT) {
         bzon_iter it = bzon_iter_begin(c);
         while (bzon_iter_next(&it, &s, &v)) walk_lazily(v, depth + 1);
     }
 }
 
-static void test_corruption(void) {
+static void corruption(const char *alm_file, const char *doc_file) {
     size_t alen, jlen;
-    char *atext = read_file("tests/data/atlas.almanac.json", &alen);
-    char *jtext = read_file("tests/data/atlas.json", &jlen);
+    char *atext = read_file(alm_file, &alen);
+    char *jtext = read_file(doc_file, &jlen);
     CHECK(atext && jtext);
     bzon_almanac *a = NULL;
     CHECK_EQ(bzon_almanac_from_json(atext, alen, NULL, &a, NULL), BZON_OK);
@@ -839,10 +844,12 @@ static void test_corruption(void) {
     free(jtext);
 }
 
-static void test_oom(void) {
+static void test_corruption(void) { corruption("tests/data/atlas.almanac.json", "tests/data/atlas.json"); }
+
+static void oom(const char *alm_file, const char *doc_file) {
     size_t alen, jlen;
-    char *atext = read_file("tests/data/atlas.almanac.json", &alen);
-    char *jtext = read_file("tests/data/atlas.json", &jlen);
+    char *atext = read_file(alm_file, &alen);
+    char *jtext = read_file(doc_file, &jlen);
     CHECK(atext && jtext);
     bzon_almanac *a = NULL;
     CHECK_EQ(bzon_almanac_from_json(atext, alen, NULL, &a, NULL), BZON_OK);
@@ -892,6 +899,601 @@ static void test_oom(void) {
     free(jtext);
 }
 
+static void test_oom(void) { oom("tests/data/atlas.almanac.json", "tests/data/atlas.json"); }
+
+/* ---- Typed keys: integers and enums (SPEC §6.6) --------------------------------- */
+
+#define IDS_ALM   "{\"$id\": 7, \"type\": \"map\", \"keys\": {\"type\": \"u32\"}, \"values\": {\"type\": \"u16\"}}"
+#define TEMPS_ALM "{\"$id\": 8, \"type\": \"map\", \"keys\": {\"type\": \"s16\"}, \"values\": {\"type\": \"string\"}}"
+#define ELEMS_ALM "{\"$id\": 9, \"type\": \"map\", \"keys\": {\"enum\": [\"fire\", \"ice\", \"poison\"]}," \
+                  " \"values\": {\"type\": \"u8\"}}"
+
+static bool buf_has(const bzon_buffer *b, const char *text) {
+    size_t n = strlen(text);
+    for (size_t i = 0; i + n <= b->size; i++)
+        if (memcmp((const char *)b->data + i, text, n) == 0) return true;
+    return false;
+}
+
+static void test_typed_almanac(void) {
+    size_t len;
+    char *text = read_file("tests/data/registry.almanac.json", &len);
+    CHECK(text);
+    bzon_almanac *a = NULL, *b = NULL;
+    CHECK_EQ(bzon_almanac_from_json(text, len, NULL, &a, NULL), BZON_OK);
+    free(text);
+
+    /* Keys get no identifiers, whatever their type. */
+    CHECK_EQ(bzon_almanac_key_count(a), 10);
+    const bzal_node *root = bzal_node_at(a, bzal_header(a)->root);
+    const bzal_prop *p = bzal_props(a, root);
+    const bzal_node *entities = bzal_node_at(a, p[0].node), *resist = bzal_node_at(a, p[2].node);
+    const bzal_node *slots = bzal_node_at(a, p[4].node), *names = bzal_node_at(a, p[7].node);
+    CHECK_EQ(bzal_map_key(a, entities)->type, BZON_U32);
+    CHECK_EQ(bzal_map_key(a, entities)->size, 4);
+    CHECK(!(entities->flags & BZAL_F_PACKED) && !bzal_is_fixed(entities));
+    CHECK_EQ(bzal_node_at(a, resist->list)->type, BZON_REF);
+    CHECK_EQ(bzal_map_key(a, resist)->type, BZON_ENUM);
+    CHECK_EQ(bzal_map_key(a, resist)->count, 3);
+    CHECK(resist->flags & BZAL_F_PACKED);
+    CHECK_EQ(bzal_map_key(a, slots)->type, BZON_ENUM);
+    CHECK_EQ(bzal_map_key(a, names)->type, BZON_STRING);
+
+    /* JSON, the binary form and a C description all give the same block back. */
+    bzon_buffer out = { 0 };
+    CHECK_EQ(bzon_almanac_to_json(a, false, &out), BZON_OK);
+    CHECK(buf_has(&out, "\"keys\":{\"$ref\":\"#/$defs/element\"}"));
+    CHECK(buf_has(&out, "\"keys\":{\"description\":\"Equipment slot\",\"enum\":[\"head\""));
+    CHECK(buf_has(&out, "\"names\":{\"type\":\"map\",\"values\""));   /* string keys: no `keys` */
+    CHECK_EQ(bzon_almanac_from_json((const char *)out.data, out.size, NULL, &b, NULL), BZON_OK);
+    CHECK(b && same_block(a, b));
+    bzon_almanac_free(b);
+    out.size = 0;
+    CHECK_EQ(bzon_almanac_save(a, &out), BZON_OK);
+    CHECK_EQ(bzon_almanac_load(out.data, out.size, 0, NULL, &b, NULL), BZON_OK);
+    CHECK(b && same_block(a, b));
+    bzon_almanac_free(b);
+    bzon_buffer_free(&out);
+    bzon_almanac_desc *d = NULL;
+    CHECK_EQ(bzal_block_to_desc(a->block, a->block_size, bzon_allocator_or_default(NULL), &d, NULL), BZON_OK);
+    CHECK_EQ(bzon_almanac_compile(d, NULL, &b, NULL), BZON_OK);
+    CHECK(b && same_block(a, b));
+    bzon_almanac_free(b);
+    bzon_almanac_desc_free(d, NULL);
+    bzon_almanac_free(a);
+
+    /* String keys can be spelled out; that is the same almanac. */
+    a = alm(STATS_ALM);
+    b = alm("{\"$id\": 4, \"type\": \"map\", \"keys\": {\"type\": \"string\"}, \"values\": {\"type\": \"u16\"}}");
+    CHECK(a && b && same_block(a, b));
+    bzon_almanac_free(a);
+    bzon_almanac_free(b);
+
+    /* In C. */
+    static const bzon_schema u16 = { .type = BZON_U16 }, u32 = { .type = BZON_U32 };
+    static const bzon_schema ids = { .type = BZON_MAP, .keys = &u32, .values = &u16 };
+    static const bzon_almanac_desc dd = { .id = 7, .root = &ids };
+    bzon_error e;
+    b = alm(IDS_ALM);
+    CHECK_EQ(bzon_almanac_compile(&dd, NULL, &a, &e), BZON_OK);
+    CHECK(b && same_block(a, b));
+    bzon_almanac_free(a);
+    bzon_almanac_free(b);
+    static const bzon_schema stray = { .type = BZON_U16, .keys = &u32 };
+    static const bzon_almanac_desc sd = { .id = 1, .root = &stray };
+    CHECK_EQ(bzon_almanac_compile(&sd, NULL, &a, &e), BZON_E_ALMANAC);
+    CHECK(strstr(e.message, "`keys` applies only to map"));
+}
+
+static void test_typed_invalid_almanacs(void) {
+    static const struct { const char *keys, *why; } bad[] = {
+        { "{\"type\": \"bool\"}", "map keys must be strings, integers or an enum, not bool" },
+        { "{\"type\": \"f32\"}", "not f32" },
+        { "{\"type\": \"blob\"}", "not blob" },
+        { "{\"type\": \"array\", \"items\": {\"type\": \"u8\"}}", "not array" },
+        { "{\"type\": \"object\", \"properties\": {}}", "not object" },
+        { "{\"type\": \"map\", \"values\": {\"type\": \"u8\"}}", "not map" },
+        { "{\"type\": \"u32\", \"nullable\": true}", "map keys cannot be nullable" },
+        { "{\"type\": \"string\", \"length\": 4}", "do not apply to map keys" },
+        { "{\"type\": \"string\", \"max_length\": 4}", "do not apply to map keys" },
+        { "{\"type\": \"string\", \"compress\": true}", "do not apply to map keys" },
+        { "{\"$ref\": \"#/$defs/f\"}", "but \"f\" is f64" },
+        { "{\"$ref\": \"#/$defs/via\"}", "but \"via\" is f64" },
+        { "{\"$ref\": \"#/$defs/maybe\"}", "map keys cannot be nullable" },
+        { "{\"$ref\": \"#/$defs/e\", \"nullable\": true}", "map keys cannot be nullable" },
+        { "{\"$ref\": \"#/$defs/nope\"}", "does not match any entry in $defs" },
+        { "{\"enum\": []}", "enum needs at least one value" },
+        { "3", "a schema must be an object" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char json[512];
+        snprintf(json, sizeof json,
+                 "{\"$id\": 1, \"$defs\": {\"f\": {\"type\": \"f64\"}, \"via\": {\"$ref\": \"#/$defs/f\"},"
+                 " \"e\": {\"enum\": [\"a\"]}, \"maybe\": {\"$ref\": \"#/$defs/e\", \"nullable\": true}},"
+                 " \"type\": \"object\", \"properties\": {\"m\": {\"type\": \"map\", \"keys\": %s,"
+                 " \"values\": {\"type\": \"u8\"}}}}", bad[i].keys);
+        const bzon_error *e = alm_error(json);
+        if (!strstr(e->message, bad[i].why)) fprintf(stderr, "  case %zu: %s at %s\n", i, e->message, e->path);
+        CHECK(strstr(e->message, bad[i].why) != NULL);
+        CHECK(strncmp(e->path, "/properties/m/keys", 18) == 0);
+    }
+    /* A key may refer to an enum or an integer through any number of definitions. */
+    bzon_almanac *a = alm("{\"$id\": 1, \"$defs\": {\"id\": {\"type\": \"s64\"}, \"via\": {\"$ref\": \"#/$defs/id\"}},"
+                          " \"type\": \"map\", \"keys\": {\"$ref\": \"#/$defs/via\"}, \"values\": {\"type\": \"u8\"}}");
+    CHECK(a);
+    bzon_almanac_free(a);
+}
+
+/* The vectors come from an implementation written from the specification alone. */
+static void test_typed_fingerprint(void) {
+    CHECK_EQ(fp_of(IDS_ALM), 0xb0932350u);
+    size_t len;
+    char *text = read_file("tests/data/registry.almanac.json", &len);
+    CHECK(text);
+    CHECK_EQ(fp_of(text), 0x66b801a5u);
+    free(text);
+    CHECK_EQ(fp_of("{\"$id\": \"game/world-v1\", \"description\": \"World state\","
+                   " \"$defs\": {\"element\": {\"enum\": [\"fire\", \"ice\", \"poison\"]}},"
+                   " \"type\": \"object\", \"properties\": {"
+                   "\"entities\": {\"type\": \"map\", \"keys\": {\"type\": \"u32\"}, \"values\": {\"type\": \"object\","
+                   " \"properties\": {\"name\": {\"type\": \"string\", \"required\": true},"
+                   " \"weak\": {\"$ref\": \"#/$defs/element\"}}}},"
+                   "\"resist\": {\"type\": \"map\", \"keys\": {\"$ref\": \"#/$defs/element\"},"
+                   " \"values\": {\"type\": \"f32\"}}}}"), 0xacbe0332u);
+
+    /* The key type is part of the schema; how it is written is not. */
+    const uint32_t ids = fp_of(IDS_ALM), elems = fp_of(ELEMS_ALM);
+    CHECK(ids != fp_of("{\"$id\": 7, \"type\": \"map\", \"values\": {\"type\": \"u16\"}}"));
+    CHECK(ids != fp_of("{\"$id\": 7, \"type\": \"map\", \"keys\": {\"type\": \"s32\"}, \"values\": {\"type\": \"u16\"}}"));
+    CHECK_EQ(fp_of("{\"$id\": 7, \"type\": \"map\", \"keys\": {\"type\": \"u32\", \"description\": \"id\"},"
+                   " \"values\": {\"type\": \"u16\"}}"), ids);
+    CHECK(elems != fp_of("{\"$id\": 9, \"type\": \"map\", \"keys\": {\"enum\": [\"fire\", \"ice\"]},"
+                         " \"values\": {\"type\": \"u8\"}}"));
+    CHECK(elems != fp_of("{\"$id\": 9, \"type\": \"map\", \"keys\": {\"enum\": [\"ice\", \"fire\", \"poison\"]},"
+                         " \"values\": {\"type\": \"u8\"}}"));
+    /* An enum key hashes the same inline and through $ref (the $defs list itself differs). */
+    const char *inl = "{\"$id\": 9, \"$defs\": {\"e\": {\"enum\": [\"fire\", \"ice\", \"poison\"]}}, \"type\": \"map\","
+                      " \"keys\": {\"enum\": [\"fire\", \"ice\", \"poison\"]}, \"values\": {\"type\": \"u8\"}}";
+    const char *ref = "{\"$id\": 9, \"$defs\": {\"e\": {\"enum\": [\"fire\", \"ice\", \"poison\"]}}, \"type\": \"map\","
+                      " \"keys\": {\"$ref\": \"#/$defs/e\"}, \"values\": {\"type\": \"u8\"}}";
+    CHECK_EQ(fp_of(inl), fp_of(ref));
+}
+
+/* SPEC §8, the map with integer keys, byte for byte. */
+static void test_typed_spec_example(void) {
+    bzon_almanac *a = alm(IDS_ALM);
+    CHECK(a);
+    bzon_buffer bin = { 0 };
+    CHECK_EQ(encode(a, "{\"300\": 30, \"7\": 100}", 0, &bin), BZON_OK);
+    uint8_t want[64];
+    size_t n = unhex("2C B0 01 07 00 10 50 23 93 B0"
+                     "00 0E 00  02 00  07 00 00 00 2C 01 00 00  64 00 1E 00"
+                     "12 09 30 14", want);
+    CHECK_EQ(n, 31);
+    CHECK(bin.size == n && memcmp(bin.data, want, n) == 0);
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+}
+
+static void test_typed_round_trips(void) {
+    /* Integers sort by value, not as text; enums in the order of their list. */
+    CHECK_STR(round_trip(IDS_ALM, "{\"10\": 1, \"9\": 2, \"100\": 3, \"0\": 4, \"4294967295\": 5}"),
+              "{\"0\":4,\"9\":2,\"10\":1,\"100\":3,\"4294967295\":5}");
+    CHECK_STR(round_trip(TEMPS_ALM, "{\"5\": \"e\", \"-32768\": \"a\", \"0\": \"d\", \"-1\": \"c\", \"32767\": \"f\", \"-10\": \"b\"}"),
+              "{\"-32768\":\"a\",\"-10\":\"b\",\"-1\":\"c\",\"0\":\"d\",\"5\":\"e\",\"32767\":\"f\"}");
+    CHECK_STR(round_trip(ELEMS_ALM, "{\"poison\": 3, \"fire\": 1, \"ice\": 2}"), "{\"fire\":1,\"ice\":2,\"poison\":3}");
+    CHECK_STR(round_trip(IDS_ALM, "{}"), "{}");
+    CHECK_STR(round_trip(ELEMS_ALM, "{\"ice\": 0}"), "{\"ice\":0}");
+    /* A repeated key keeps its last value, as in any JSON object here. */
+    CHECK_STR(round_trip(IDS_ALM, "{\"7\": 1, \"7\": 2}"), "{\"7\":2}");
+
+    /* Sizes: no key table, K bytes a key. */
+    bzon_almanac *a = alm(ELEMS_ALM);
+    bzon_buffer bin = { 0 };
+    CHECK_EQ(encode(a, "{\"poison\": 3, \"fire\": 1}", BZON_ENC_NO_CHECKSUM, &bin), BZON_OK);
+    uint8_t want[32];
+    size_t n = unhex("00 06 00  02 00  00 02  01 03", want);
+    CHECK(bin.size == 10 + n && memcmp((const uint8_t *)bin.data + 10, want, n) == 0);
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+    a = alm(TEMPS_ALM);
+    CHECK_EQ(encode(a, "{\"-2\": \"no\", \"258\": \"\"}", BZON_ENC_NO_CHECKSUM, &bin), BZON_OK);
+    n = unhex("00 0C 00  02 00  02 00 02 00  FE FF 02 01  6E 6F", want);   /* N, vend, keys, values */
+    CHECK(bin.size == 10 + n && memcmp((const uint8_t *)bin.data + 10, want, n) == 0);
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+
+    /* The registry: every key type, nested, compressed values, plain and zlib. */
+    size_t alen, jlen;
+    char *atext = read_file("tests/data/registry.almanac.json", &alen);
+    char *jtext = read_file("tests/data/registry.json", &jlen);
+    CHECK(atext && jtext);
+    CHECK_EQ(bzon_almanac_from_json(atext, alen, NULL, &a, NULL), BZON_OK);
+    for (int z = 0; z < 2; z++) {
+        bzon_encode_opts eo = { z ? BZON_ENC_COMPRESS : 0u, -1, 0, 0 };
+        bzon_buffer text = { 0 }, again = { 0 };
+        bzon_error e;
+        bzon_status est = bzon_encode_json(a, jtext, jlen, &eo, &bin, &e);
+        if (z && est == BZON_E_UNSUPPORTED) break;   /* a build without zlib */
+        CHECK_EQ(est, BZON_OK);
+        bzon_decode_opts o = { 0, 0, false, false, true };
+        CHECK_EQ(bzon_decode_json(a, bin.data, bin.size, &o, 0, &text, &e), BZON_OK);
+        const char *want_json =
+            "{\"entities\":{\"0\":{\"name\":\"zero\"},\"7\":{\"name\":\"hero\"},\"300\":{\"name\":\"bat\",\"hp\":7},"
+            "\"4294967295\":{\"name\":\"last\",\"hp\":65535}},"
+            "\"offsets\":{\"-128\":\"min\",\"-1\":\"neg\",\"0\":\"zero\",\"5\":\"five\",\"127\":\"max\"},"
+            "\"resist\":{\"fire\":1.5,\"poison\":0.5},\"weak\":\"ice\",\"slots\":{\"head\":\"iron\",\"feet\":\"cloth\"},"
+            "\"big\":{\"0\":{},\"18446744073709551615\":{\"-9223372036854775808\":true,\"-1\":false,"
+            "\"9223372036854775807\":null}},\"wide\":{\"255\":\"/w==\",\"256\":\"\",\"65535\":\"AAEC\"},"
+            "\"names\":{\"a\":1,\"b\":2}}";
+        CHECK(text.size == strlen(want_json) && memcmp(text.data, want_json, text.size) == 0);
+        CHECK_EQ(bzon_encode_json(a, (const char *)text.data, text.size, &eo, &again, &e), BZON_OK);
+        CHECK(again.size == bin.size && memcmp(again.data, bin.data, bin.size) == 0);
+        /* Through a tree as well. */
+        bzon_doc *doc;
+        bzon_value *v;
+        CHECK_EQ(bzon_decode(a, bin.data, bin.size, &o, NULL, &doc, &v, &e), BZON_OK);
+        again.size = 0;
+        CHECK_EQ(bzon_encode(a, v, &eo, &again, &e), BZON_OK);
+        CHECK(again.size == bin.size && memcmp(again.data, bin.data, bin.size) == 0);
+        bzon_doc_free(doc);
+        bzon_buffer_free(&text);
+        bzon_buffer_free(&again);
+        bin.size = 0;
+    }
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+    free(atext);
+    free(jtext);
+}
+
+static void test_typed_cursor(void) {
+    size_t alen, jlen;
+    char *atext = read_file("tests/data/registry.almanac.json", &alen);
+    char *jtext = read_file("tests/data/registry.json", &jlen);
+    CHECK(atext && jtext);
+    bzon_almanac *a = NULL;
+    CHECK_EQ(bzon_almanac_from_json(atext, alen, NULL, &a, NULL), BZON_OK);
+    bzon_buffer bin = { 0 };
+    CHECK_EQ(bzon_encode_json(a, jtext, jlen, NULL, &bin, NULL), BZON_OK);
+    bzon_reader *r;
+    CHECK_EQ(bzon_reader_open(a, bin.data, bin.size, NULL, NULL, &r, NULL), BZON_OK);
+    bzon_cursor root = bzon_root(r), m, v, k;
+    const char *s;
+    size_t n;
+    uint64_t u;
+    int64_t i;
+    uint32_t ix;
+
+    /* Unsigned keys: by number, by text, by path. */
+    CHECK_EQ(bzon_cursor_key(root, "entities", &m), BZON_OK);
+    CHECK_EQ(bzon_cursor_count(m), 4);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 300, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_key(v, "name", &v), BZON_OK);
+    CHECK(bzon_cursor_string(v, &s, &n) == BZON_OK && n == 3 && memcmp(s, "bat", 3) == 0);
+    CHECK_EQ(bzon_cursor_map_get_int(m, 7, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 0, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, UINT32_MAX, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 8, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, (uint64_t)UINT32_MAX + 1, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, ((uint64_t)1 << 32) + 7, &v), BZON_E_NOT_FOUND);   /* not 7 */
+    CHECK_EQ(bzon_cursor_map_get_int(m, -1, &v), BZON_E_NOT_FOUND);                        /* not 0xFFFFFFFF */
+    CHECK_EQ(bzon_cursor_map_get(m, "300", 3, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_key(m, "4294967295", &v), BZON_OK);
+    static const char *const not_keys[] = { "0300", "+300", "300 ", " 300", "3e2", "300.0", "-0", "", "0x7", "4294967296",
+                                            "99999999999999999999999", "-7", "seven" };
+    for (size_t q = 0; q < sizeof not_keys / sizeof *not_keys; q++)
+        CHECK_EQ(bzon_cursor_map_get(m, not_keys[q], strlen(not_keys[q]), &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_path(root, "/entities/300/hp", &v), BZON_OK);
+    CHECK(bzon_cursor_uint(v, &u) == BZON_OK && u == 7);
+    CHECK_EQ(bzon_cursor_path(root, "/entities/0300/hp", &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_path(root, "/entities/7/hp", &v), BZON_E_NOT_FOUND);   /* the entry has no hp */
+
+    /* Entries come in numeric order, with the key as a cursor of the key type. */
+    static const uint64_t ids[] = { 0, 7, 300, UINT32_MAX };
+    for (uint64_t e = 0; e < 4; e++) {
+        CHECK_EQ(bzon_cursor_map_entry_at(m, e, &k, &v), BZON_OK);
+        CHECK_EQ(bzon_cursor_type(k), BZON_U32);
+        CHECK(bzon_cursor_uint(k, &u) == BZON_OK && u == ids[e]);
+        CHECK_EQ(bzon_cursor_type(v), BZON_OBJECT);
+        CHECK_EQ(bzon_cursor_string(k, &s, &n), BZON_E_TYPE);
+    }
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 4, &k, &v), BZON_E_RANGE);
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 1, NULL, NULL), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_entry(m, 0, &s, &n, &v), BZON_E_TYPE);   /* the string-key shortcut */
+
+    /* Signed keys. */
+    CHECK_EQ(bzon_cursor_key(root, "offsets", &m), BZON_OK);
+    static const int64_t offs[] = { -128, -1, 0, 5, 127 };
+    static const char *const names[] = { "min", "neg", "zero", "five", "max" };
+    for (uint64_t e = 0; e < 5; e++) {
+        CHECK_EQ(bzon_cursor_map_entry_at(m, e, &k, &v), BZON_OK);
+        CHECK(bzon_cursor_int(k, &i) == BZON_OK && i == offs[e]);
+        CHECK_EQ(bzon_cursor_map_get_int(m, offs[e], &v), BZON_OK);
+        CHECK(bzon_cursor_string(v, &s, &n) == BZON_OK && n == strlen(names[e]) && memcmp(s, names[e], n) == 0);
+    }
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 127, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 255, &v), BZON_E_NOT_FOUND);   /* not -1 */
+    CHECK_EQ(bzon_cursor_map_get_uint(m, UINT64_MAX, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_int(m, -129, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_int(m, 128, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_int(m, INT64_MIN, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_path(root, "/offsets/-128", &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_path(root, "/offsets/-0", &v), BZON_E_NOT_FOUND);
+
+    /* Enum keys: by index (a generated constant) or by name. */
+    CHECK_EQ(bzon_cursor_key(root, "resist", &m), BZON_OK);
+    double d;
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 2, &v), BZON_OK);
+    CHECK(bzon_cursor_double(v, &d) == BZON_OK && d == 0.5);
+    CHECK_EQ(bzon_cursor_map_get(m, "fire", 4, &v), BZON_OK);
+    CHECK(bzon_cursor_double(v, &d) == BZON_OK && d == 1.5);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 1, &v), BZON_E_NOT_FOUND);       /* ice: not in this map */
+    CHECK_EQ(bzon_cursor_map_get(m, "ice", 3, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 3, &v), BZON_E_NOT_FOUND);       /* not in the enum */
+    CHECK_EQ(bzon_cursor_map_get(m, "acid", 4, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_get(m, "2", 1, &v), BZON_E_NOT_FOUND);       /* names, not numbers */
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 1, &k, &v), BZON_OK);
+    CHECK(bzon_cursor_enum(k, &ix, &s) == BZON_OK && ix == 2 && strcmp(s, "poison") == 0);
+    CHECK_EQ(bzon_cursor_path(root, "/slots/feet", &v), BZON_OK);
+    CHECK(bzon_cursor_enum(v, &ix, &s) == BZON_OK && strcmp(s, "cloth") == 0);
+
+    /* 64-bit keys at both ends, and a map in a map. */
+    CHECK_EQ(bzon_cursor_key(root, "big", &m), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, UINT64_MAX, &m), BZON_OK);   /* `out` may be the map */
+    CHECK_EQ(bzon_cursor_count(m), 3);
+    bool b;
+    CHECK_EQ(bzon_cursor_map_get_int(m, INT64_MIN, &v), BZON_OK);
+    CHECK(bzon_cursor_bool(v, &b) == BZON_OK && b);
+    CHECK_EQ(bzon_cursor_map_get_int(m, INT64_MAX, &v), BZON_OK);
+    CHECK(bzon_cursor_is_null(v));
+    CHECK_EQ(bzon_cursor_map_get_uint(m, (uint64_t)INT64_MAX + 1, &v), BZON_E_NOT_FOUND);   /* not INT64_MIN */
+    CHECK_EQ(bzon_cursor_path(root, "/big/18446744073709551615/-1", &v), BZON_OK);
+    CHECK(bzon_cursor_bool(v, &b) == BZON_OK && !b);
+    CHECK_EQ(bzon_cursor_path(root, "/big/0", &m), BZON_OK);
+    CHECK_EQ(bzon_cursor_count(m), 0);
+    CHECK_EQ(bzon_cursor_map_get_int(m, 0, &v), BZON_E_NOT_FOUND);
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 0, &k, &v), BZON_E_RANGE);
+
+    /* A string-keyed map: the number lookups do not apply; the key cursor is a string. */
+    CHECK_EQ(bzon_cursor_key(root, "names", &m), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 1, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_map_get_int(m, 1, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 1, &k, &v), BZON_OK);
+    CHECK_EQ(bzon_cursor_type(k), BZON_STRING);
+    CHECK(bzon_cursor_string(k, &s, &n) == BZON_OK && n == 1 && s[0] == 'b');
+    CHECK(bzon_cursor_uint(v, &u) == BZON_OK && u == 2);
+    CHECK_EQ(bzon_cursor_map_entry(m, 1, &s, &n, &v), BZON_OK);
+
+    /* Wrong types and arguments. */
+    CHECK_EQ(bzon_cursor_map_get_uint(root, 1, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_map_entry_at(root, 0, &k, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_key(root, "entities", &m), BZON_OK);
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 7, NULL), BZON_E_ARG);
+    bzon_cursor none;
+    memset(&none, 0, sizeof none);
+    CHECK_EQ(bzon_cursor_map_get_int(none, 7, &v), BZON_E_ARG);
+    CHECK_EQ(bzon_cursor_map_entry_at(none, 0, &k, &v), BZON_E_ARG);
+
+    /* Compressed values behind integer keys. */
+    CHECK_EQ(bzon_cursor_path(root, "/wide/65535", &v), BZON_OK);
+    CHECK(bzon_cursor_data_size(v, &u) == BZON_OK && u == 3);
+    bzon_reader_close(r);
+    bzon_buffer_free(&bin);
+
+    /* A null map. */
+    CHECK_EQ(encode(a, "{\"entities\": {}, \"wide\": null}", 0, &bin), BZON_OK);
+    CHECK_EQ(bzon_reader_open(a, bin.data, bin.size, NULL, NULL, &r, NULL), BZON_OK);
+    CHECK_EQ(bzon_cursor_key(bzon_root(r), "wide", &m), BZON_OK);
+    CHECK(bzon_cursor_is_null(m));
+    CHECK_EQ(bzon_cursor_map_get_uint(m, 1, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_map_entry_at(m, 0, &k, &v), BZON_E_TYPE);
+    CHECK_EQ(bzon_cursor_count(m), 0);
+    bzon_reader_close(r);
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+    free(atext);
+    free(jtext);
+}
+
+/* Many entries, unsorted input, W=3: every key is found, and no other. */
+static void test_typed_large(void) {
+    bzon_almanac *a = alm("{\"$id\": 7, \"type\": \"map\", \"keys\": {\"type\": \"s32\"}, \"values\": {\"type\": \"string\"}}");
+    CHECK(a);
+    enum { N = 20000 };
+    bzon_doc *doc = bzon_doc_new(NULL);
+    bzon_value *obj = bzon_new_object(doc);
+    char key[32], val[32];
+    for (long i = 0; i < N; i++) {
+        long id = (i * 7919L) % N * 3 - N;   /* multiples of 3 from -N, in a scrambled order */
+        snprintf(key, sizeof key, "%ld", id);
+        int vn = snprintf(val, sizeof val, "v%ld", id);
+        CHECK_EQ(bzon_object_set(obj, key, bzon_new_string(doc, val, (size_t)vn)), BZON_OK);
+    }
+    bzon_buffer bin = { 0 };
+    bzon_error e;
+    CHECK_EQ(bzon_encode(a, obj, NULL, &bin, &e), BZON_OK);
+    bzon_doc_free(doc);
+    CHECK_EQ(((const uint8_t *)bin.data)[5] & 0x06, 0x02);   /* W=3 */
+    bzon_reader *r;
+    bzon_decode_opts o = { 0, 0, false, true, true };
+    CHECK_EQ(bzon_reader_open(a, bin.data, bin.size, &o, NULL, &r, &e), BZON_OK);
+    bzon_cursor m = bzon_root(r), k, v;
+    CHECK_EQ(bzon_cursor_count(m), N);
+    long bad = 0;
+    for (long i = 0; i < N; i++) {
+        long id = i * 3 - N;
+        const char *s;
+        size_t n;
+        int64_t got;
+        int vn = snprintf(val, sizeof val, "v%ld", id);
+        if (bzon_cursor_map_get_int(m, id, &v) != BZON_OK || bzon_cursor_string(v, &s, &n) != BZON_OK ||
+            n != (size_t)vn || memcmp(s, val, n) != 0)
+            bad++;
+        if (bzon_cursor_map_get_int(m, id + 1, &v) != BZON_E_NOT_FOUND) bad++;
+        if (bzon_cursor_map_entry_at(m, (uint64_t)i, &k, NULL) != BZON_OK || bzon_cursor_int(k, &got) != BZON_OK ||
+            got != id)
+            bad++;
+    }
+    CHECK_EQ(bad, 0);
+    bzon_reader_close(r);
+    bzon_buffer_free(&bin);
+    bzon_almanac_free(a);
+}
+
+static void test_typed_encode_errors(void) {
+    static const struct { const char *alm, *json; bzon_status st; const char *why, *path; } bad[] = {
+        { IDS_ALM, "{\"07\": 1}", BZON_E_TYPE, "map key is not an unsigned integer in plain decimal", "/07" },
+        { IDS_ALM, "{\"+7\": 1}", BZON_E_TYPE, "not an unsigned integer", "/+7" },
+        { IDS_ALM, "{\"7.0\": 1}", BZON_E_TYPE, "not an unsigned integer", "/7.0" },
+        { IDS_ALM, "{\"\": 1}", BZON_E_TYPE, "not an unsigned integer", "/" },
+        { IDS_ALM, "{\"1e3\": 1}", BZON_E_TYPE, "not an unsigned integer", "/1e3" },
+        { IDS_ALM, "{\" 7\": 1}", BZON_E_TYPE, "not an unsigned integer", "/ 7" },
+        { IDS_ALM, "{\"a/b\": 1}", BZON_E_TYPE, "not an unsigned integer", "/a~1b" },
+        { IDS_ALM, "{\"-1\": 1}", BZON_E_RANGE, "map key does not fit in u32", "/-1" },
+        { IDS_ALM, "{\"4294967296\": 1}", BZON_E_RANGE, "map key does not fit in u32", "/4294967296" },
+        { IDS_ALM, "{\"99999999999999999999999999\": 1}", BZON_E_RANGE, "does not fit in u32", "/99999999999999999999999999" },
+        { IDS_ALM, "{\"7\": 70000}", BZON_E_RANGE, "70000 does not fit in u16", "/7" },
+        { IDS_ALM, "[1]", BZON_E_TYPE, "expected map", "" },
+        { TEMPS_ALM, "{\"-0\": \"x\"}", BZON_E_TYPE, "map key is not an integer in plain decimal", "/-0" },
+        { TEMPS_ALM, "{\"-\": \"x\"}", BZON_E_TYPE, "not an integer", "/-" },
+        { TEMPS_ALM, "{\"--1\": \"x\"}", BZON_E_TYPE, "not an integer", "/--1" },
+        { TEMPS_ALM, "{\"-01\": \"x\"}", BZON_E_TYPE, "not an integer", "/-01" },
+        { TEMPS_ALM, "{\"32768\": \"x\"}", BZON_E_RANGE, "does not fit in s16", "/32768" },
+        { TEMPS_ALM, "{\"-32769\": \"x\"}", BZON_E_RANGE, "does not fit in s16", "/-32769" },
+        { TEMPS_ALM, "{\"-9223372036854775809\": \"x\"}", BZON_E_RANGE, "does not fit in s16", "/-9223372036854775809" },
+        { ELEMS_ALM, "{\"acid\": 1}", BZON_E_TYPE, "map key is not one of the enum values", "/acid" },
+        { ELEMS_ALM, "{\"Fire\": 1}", BZON_E_TYPE, "not one of the enum values", "/Fire" },
+        { ELEMS_ALM, "{\"0\": 1}", BZON_E_TYPE, "not one of the enum values", "/0" },
+        { ELEMS_ALM, "{\"fire\": 1, \"\": 2}", BZON_E_TYPE, "not one of the enum values", "/" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        bzon_almanac *a = alm(bad[i].alm);
+        bzon_buffer bin = { 0 };
+        bzon_error e;
+        bzon_status st = bzon_encode_json(a, bad[i].json, strlen(bad[i].json), NULL, &bin, &e);
+        if (st != bad[i].st || !strstr(e.message, bad[i].why) || strcmp(e.path, bad[i].path) != 0)
+            fprintf(stderr, "  case %zu: %s: %s at \"%s\"\n", i, bzon_status_str(st), e.message, e.path);
+        CHECK_EQ(st, bad[i].st);
+        CHECK(strstr(e.message, bad[i].why) != NULL);
+        CHECK_STR(e.path, bad[i].path);
+        CHECK_EQ(bin.size, 0);
+        bzon_buffer_free(&bin);
+        bzon_almanac_free(a);
+    }
+    /* The extremes of each width are keys. */
+    CHECK_STR(round_trip("{\"$id\": 1, \"type\": \"map\", \"keys\": {\"type\": \"u8\"}, \"values\": {\"type\": \"bool\"}}",
+                         "{\"255\": true, \"0\": false}"), "{\"0\":false,\"255\":true}");
+    CHECK_STR(round_trip("{\"$id\": 1, \"type\": \"map\", \"keys\": {\"type\": \"s64\"}, \"values\": {\"type\": \"bool\"}}",
+                         "{\"9223372036854775807\": true, \"-9223372036854775808\": false}"),
+              "{\"-9223372036854775808\":false,\"9223372036854775807\":true}");
+    CHECK_STR(round_trip("{\"$id\": 1, \"type\": \"map\", \"keys\": {\"type\": \"u64\"}, \"values\": {\"type\": \"bool\"}}",
+                         "{\"18446744073709551615\": true, \"9223372036854775808\": false}"),
+              "{\"9223372036854775808\":false,\"18446744073709551615\":true}");
+}
+
+/* Containers by hand: what validation rejects, and that lazy reads stay in bounds. */
+static void typed_cases(const char *alm_json, const bad_case *cases, size_t n) {
+    bzon_almanac *a = alm(alm_json);
+    CHECK(a);
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c[128];
+        size_t cn = container(a, cases[i].data, c);
+        bzon_error e;
+        bzon_reader *r = NULL;
+        bzon_status st = bzon_reader_open(a, c, cn, NULL, NULL, &r, &e);
+        CHECK_EQ(st == BZON_OK, cases[i].opens);
+        if (r) {
+            bzon_cursor root = bzon_root(r), k, v;
+            uint64_t count = bzon_cursor_count(root), u;
+            int64_t s;
+            uint32_t ix;
+            const char *name;
+            for (uint64_t q = 0; q < count + 2; q++) {
+                if (bzon_cursor_map_entry_at(root, q, &k, &v) != BZON_OK) continue;
+                (void)bzon_cursor_uint(k, &u);
+                (void)bzon_cursor_int(k, &s);
+                (void)bzon_cursor_enum(k, &ix, &name);
+                (void)bzon_cursor_uint(v, &u);
+            }
+            for (int64_t q = -3; q < 600; q += 7) (void)bzon_cursor_map_get_int(root, q, &v);
+            (void)bzon_cursor_map_get(root, "fire", 4, &v);
+            (void)bzon_cursor_map_get(root, "7", 1, &v);
+            bzon_reader_close(r);
+        }
+        bzon_decode_opts o = { 0, 0, false, true, true };
+        st = bzon_reader_open(a, c, cn, &o, NULL, &r, &e);
+        if (cases[i].why) {
+            if (st != BZON_E_FORMAT || !strstr(e.message, cases[i].why))
+                fprintf(stderr, "  case %zu: %s: %s\n", i, bzon_status_str(st), e.message);
+            CHECK_EQ(st, BZON_E_FORMAT);
+            CHECK(strstr(e.message, cases[i].why) != NULL);
+        } else {
+            if (st != BZON_OK) fprintf(stderr, "  case %zu: %s\n", i, e.message);
+            CHECK_EQ(st, BZON_OK);
+            bzon_reader_close(r);
+        }
+    }
+    bzon_almanac_free(a);
+}
+
+static void test_typed_malformed(void) {
+    static const bad_case ids[] = {
+        { "00 0E 00  02 00  07 00 00 00 2C 01 00 00  64 00 1E 00", NULL, true },
+        { "00 02 00  00 00", NULL, true },
+        { "00 0E 00  02 00  2C 01 00 00 07 00 00 00  64 00 1E 00", "map keys are out of order", true },
+        { "00 0E 00  02 00  07 00 00 00 07 00 00 00  64 00 1E 00", "map keys are repeated", true },
+        { "00 0E 00  02 00  00 00 00 01 FF FF FF 00  64 00 1E 00", "map keys are out of order", true },   /* not bytewise */
+        { "00 0D 00  02 00  07 00 00 00 2C 01 00 00  64 00 1E", "map size does not match its entry count", true },
+        { "00 0F 00  02 00  07 00 00 00 2C 01 00 00  64 00 1E 00 00", "map size does not match its entry count", true },
+        { "00 0E 00  03 00  07 00 00 00 2C 01 00 00  64 00 1E 00", "map size does not match its entry count", true },
+        { "00 0E 00  FF FF  07 00 00 00 2C 01 00 00  64 00 1E 00", "keys extend past the map", true },
+        { "00 05 00  01 00  07 00 00", "keys extend past the map", true },
+        { "00 01 00  00", "map is truncated", true },
+    };
+    typed_cases(IDS_ALM, ids, sizeof ids / sizeof *ids);
+    static const bad_case temps[] = {
+        { "00 0C 00  02 00  02 00 02 00  FE FF 02 01  6E 6F", NULL, true },
+        { "00 0C 00  02 00  02 00 02 00  02 01 FE FF  6E 6F", "map keys are out of order", true },   /* 258, -2 */
+        { "00 0C 00  02 00  02 00 02 00  00 80 FF 7F  6E 6F", NULL, true },                          /* min, max */
+        { "00 0C 00  02 00  02 00 02 00  FF 7F 00 80  6E 6F", "map keys are out of order", true },
+        { "00 0C 00  02 00  03 00 02 00  FE FF 02 01  6E 6F", "value table is not non-decreasing", true },
+        { "00 0C 00  02 00  02 00 03 00  FE FF 02 01  6E 6F", "last value-table entry does not match the values", true },
+        { "00 07 00  02 00  00 00 00 00  FE", "keys extend past the map", true },
+    };
+    typed_cases(TEMPS_ALM, temps, sizeof temps / sizeof *temps);
+    static const bad_case elems[] = {
+        { "00 06 00  02 00  00 02  01 03", NULL, true },
+        { "00 06 00  02 00  02 00  01 03", "map keys are out of order", true },
+        { "00 06 00  02 00  02 02  01 03", "map keys are repeated", true },
+        { "00 06 00  02 00  00 03  01 03", "map key 3 is not a value of its enum", true },
+        { "00 04 00  01 00  FF  01", "map key 255 is not a value of its enum", true },
+        { "00 0A 00  04 00  00 01 02 02  01 02 03 04", "map keys are repeated", true },
+    };
+    typed_cases(ELEMS_ALM, elems, sizeof elems / sizeof *elems);
+
+    /* The error names the key as its text and points at its bytes. */
+    bzon_almanac *a = alm(IDS_ALM);
+    uint8_t c[64];
+    size_t cn = container(a, "00 0E 00  02 00  2C 01 00 00 07 00 00 00  64 00 1E 00", c);
+    bzon_error e;
+    bzon_doc *doc;
+    bzon_value *v;
+    CHECK_EQ(bzon_decode(a, c, cn, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
+    CHECK_STR(e.path, "/7");
+    CHECK_EQ(e.offset, 10 + 1 + 2 + 2 + 4);
+    bzon_almanac_free(a);
+    a = alm(ELEMS_ALM);
+    cn = container(a, "00 06 00  02 00  00 03  01 03", c);
+    CHECK_EQ(bzon_decode(a, c, cn, NULL, NULL, &doc, &v, &e), BZON_E_FORMAT);
+    CHECK_STR(e.path, "/1");   /* no name to give: the entry's position */
+    CHECK_EQ(e.offset, 10 + 1 + 2 + 2 + 1);
+    bzon_almanac_free(a);
+}
+
+static void test_typed_corruption(void) { corruption("tests/data/registry.almanac.json", "tests/data/registry.json"); }
+static void test_typed_oom(void) { oom("tests/data/registry.almanac.json", "tests/data/registry.json"); }
+
 int main(void) {
     RUN(test_almanac);
     RUN(test_c_description);
@@ -906,5 +1508,16 @@ int main(void) {
     RUN(test_malformed);
     RUN(test_corruption);
     RUN(test_oom);
+    RUN(test_typed_almanac);
+    RUN(test_typed_invalid_almanacs);
+    RUN(test_typed_fingerprint);
+    RUN(test_typed_spec_example);
+    RUN(test_typed_round_trips);
+    RUN(test_typed_cursor);
+    RUN(test_typed_large);
+    RUN(test_typed_encode_errors);
+    RUN(test_typed_malformed);
+    RUN(test_typed_corruption);
+    RUN(test_typed_oom);
     return TEST_EXIT();
 }

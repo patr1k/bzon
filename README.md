@@ -9,7 +9,7 @@ Files are also smaller than JSON, and whole-file zlib compression is optional. U
 
 Encoding and decoding require an **almanac**: a JSON-Schema-like description of the data. Key names, types and enum strings live in the almanac rather than in every file, which is where much of the size reduction comes from.
 
-> **Status:** 1.0.0-rc3. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
+> **Status:** 1.0.0-rc4. The format is stable at version `0x01`. The C API is frozen for 1.0 unless testing the release candidate finds a problem.
 
 ## Example
 
@@ -67,7 +67,7 @@ Reading `name` or `spawn` skips over the heightmap and thumbnail without touchin
 
 ## Supported types
 
-`bool`, `u8`–`u64`, `s8`–`s64`, `f16`, `f32`, `f64`, `string` (UTF-8), `blob`, `enum`, `array` (including fixed-length tuples), `object`, `map` (string keys chosen by the data, found by binary search), plus `nullable` on any type, `compress` on strings and blobs, and `$defs`/`$ref` for reusable and recursive types.
+`bool`, `u8`–`u64`, `s8`–`s64`, `f16`, `f32`, `f64`, `string` (UTF-8), `blob`, `enum`, `array` (including fixed-length tuples), `object`, `map` (keys chosen by the data: strings, integers or enum values, found by binary search), plus `nullable` on any type, `compress` on strings and blobs, and `$defs`/`$ref` for reusable and recursive types.
 
 ## Tools
 

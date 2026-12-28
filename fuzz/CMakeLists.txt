@@ -15,6 +15,7 @@ bzon_add_almanac(bzon_fuzz_common ALMANAC ../tests/data/scene.almanac.json OUTPU
 bzon_add_almanac(bzon_fuzz_common ALMANAC almanacs/features.almanac.json OUTPUT alm/alm_fz_features.h)
 bzon_add_almanac(bzon_fuzz_common ALMANAC almanacs/wide.almanac.json OUTPUT alm/alm_fz_wide.h)
 bzon_add_almanac(bzon_fuzz_common ALMANAC ../tests/data/atlas.almanac.json OUTPUT alm/alm_fz_atlas.h)
+bzon_add_almanac(bzon_fuzz_common ALMANAC ../tests/data/registry.almanac.json OUTPUT alm/alm_fz_registry.h)
 
 if(NOT BZON_FUZZ_ENGINE STREQUAL "libfuzzer")
     # Not instrumented: it is the fuzzer, not the code under test.

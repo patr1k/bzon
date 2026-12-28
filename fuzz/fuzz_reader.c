@@ -31,44 +31,97 @@ static bool same_value(bzon_cursor a, bzon_cursor b) {
 
 static void visit(walk *w, bzon_cursor c, unsigned depth);
 
+/* A typed key as a number: negative values are signed. */
+typedef struct tkey { bool typed, neg; int64_t i; uint64_t u; } tkey;
+
+static tkey key_number(walk *w, bzon_cursor k) {
+    tkey t = { false, false, 0, 0 };
+    uint32_t ix;
+    const char *name;
+    bzon_type kt = bzon_cursor_type(k);
+    if (kt == BZON_STRING) return t;
+    t.typed = true;
+    if (kt == BZON_ENUM) {
+        bzon_status st = bzon_cursor_enum(k, &ix, &name);
+        ok_status(w, st);
+        if (w->validated) FZ_CHECK(st == BZON_OK && name != NULL);
+        t.u = st == BZON_OK ? ix : 0;
+    } else if (bzon_cursor_uint(k, &t.u) != BZON_OK) {
+        FZ_CHECK(bzon_cursor_int(k, &t.i) == BZON_OK && t.i < 0);
+        t.neg = true;
+    }
+    return t;
+}
+
 /* A map: entries by index, each found again by its key, in strictly ascending order. */
 static void visit_map(walk *w, bzon_cursor c, unsigned depth, bool null) {
-    bzon_cursor v, again;
-    const char *key, *prev = NULL;
-    size_t len, prev_len = 0;
+    bzon_cursor v, again, kc;
+    const char *key = NULL, *prev = NULL;
+    size_t len = 0, prev_len = 0;
+    tkey tprev = { false, false, 0, 0 };
     bzon_iter it = bzon_iter_begin(c);   /* maps have no iterator */
     FZ_CHECK(!bzon_iter_next(&it, NULL, NULL) && bzon_iter_status(&it) == BZON_E_TYPE);
     uint64_t count = bzon_cursor_count(c);
     if (null) {
         FZ_CHECK(count == 0);
         FZ_CHECK(bzon_cursor_map_get(c, "a", 1, &v) == BZON_E_TYPE);
+        FZ_CHECK(bzon_cursor_map_get_int(c, 1, &v) == BZON_E_TYPE);
         FZ_CHECK(bzon_cursor_map_entry(c, 0, &key, &len, &v) == BZON_E_TYPE);
+        FZ_CHECK(bzon_cursor_map_entry_at(c, 0, &kc, &v) == BZON_E_TYPE);
         return;
     }
+    bool typed = false, known = false;   /* the key type is known once an entry was read */
     for (uint64_t i = 0; i < count && w->budget > 0; i++) {
-        bzon_status st = bzon_cursor_map_entry(c, i, &key, &len, &v);
+        bzon_status st = bzon_cursor_map_entry_at(c, i, &kc, &v);
         ok_status(w, st);
         if (w->validated) FZ_CHECK(st == BZON_OK);
         if (st != BZON_OK) {
-            ok_status(w, bzon_cursor_map_entry(c, i, &key, &len, NULL));   /* the key alone */
+            ok_status(w, bzon_cursor_map_entry_at(c, i, &kc, NULL));   /* the key alone */
             continue;
         }
-        bzon_status gs = bzon_cursor_map_get(c, key, len, &again);
+        tkey tk = key_number(w, kc);
+        typed = tk.typed;
+        known = true;
+        bzon_status gs;
+        if (typed) {
+            /* The string-key shortcut does not apply; a number finds the entry. */
+            FZ_CHECK(bzon_cursor_map_entry(c, i, &key, &len, NULL) == BZON_E_TYPE);
+            gs = tk.neg ? bzon_cursor_map_get_int(c, tk.i, &again) : bzon_cursor_map_get_uint(c, tk.u, &again);
+        } else {
+            st = bzon_cursor_string(kc, &key, &len);
+            FZ_CHECK(st == BZON_OK);
+            const char *k2;
+            size_t l2;
+            FZ_CHECK(bzon_cursor_map_entry(c, i, &k2, &l2, NULL) == BZON_OK && k2 == key && l2 == len);
+            FZ_CHECK(bzon_cursor_map_get_uint(c, 0, &again) == BZON_E_TYPE);
+            gs = bzon_cursor_map_get(c, key, len, &again);
+        }
         ok_status(w, gs);
         if (w->validated) {
             FZ_CHECK(gs == BZON_OK && same_value(v, again));
-            if (prev) {
+            if (i && typed) {
+                FZ_CHECK(tprev.neg != tk.neg ? tprev.neg : tk.neg ? tprev.i < tk.i : tprev.u < tk.u);
+            } else if (i) {
                 size_t m = len < prev_len ? len : prev_len;
                 int d = m ? memcmp(prev, key, m) : 0;
                 FZ_CHECK(d < 0 || (d == 0 && prev_len < len));
             }
             prev = key;
             prev_len = len;
+            tprev = tk;
+            if (typed && !tk.neg && tk.u < 1000) {   /* the text form finds it too */
+                char num[24];
+                int n = snprintf(num, sizeof num, "%llu", (unsigned long long)tk.u);
+                const char *name;
+                if (bzon_cursor_enum(kc, NULL, &name) == BZON_OK) gs = bzon_cursor_key(c, name, &again);
+                else gs = bzon_cursor_map_get(c, num, (size_t)n, &again);
+                FZ_CHECK(gs == BZON_OK && same_value(v, again));
+            }
         }
         visit(w, v, depth + 1);
     }
     if (w->validated && w->budget > 0)
-        FZ_CHECK(bzon_cursor_map_entry(c, count, &key, &len, &v) == BZON_E_RANGE);
+        FZ_CHECK(bzon_cursor_map_entry_at(c, count, &kc, &v) == BZON_E_RANGE);
 
     /* Lookups the data did not suggest. */
     char probe[4];
@@ -76,11 +129,20 @@ static void visit_map(walk *w, bzon_cursor c, unsigned depth, bool null) {
         size_t n = next_byte(w) % (sizeof probe + 1);
         for (size_t i = 0; i < n; i++) probe[i] = (char)next_byte(w);
         ok_status(w, bzon_cursor_map_get(c, probe, n, &again));
-        ok_status(w, bzon_cursor_map_entry(c, next_byte(w), &key, &len, &again));
+        ok_status(w, bzon_cursor_map_entry_at(c, next_byte(w), &kc, &again));
+        bzon_status ns = bzon_cursor_map_get_int(c, (int64_t)next_byte(w) - 128, &again);
+        if (known) FZ_CHECK(typed ? ns != BZON_E_TYPE : ns == BZON_E_TYPE);
+        if (ns != BZON_E_TYPE) ok_status(w, ns);
+        bzon_status us = bzon_cursor_map_get_uint(c, (uint64_t)next_byte(w) << (next_byte(w) & 63), &again);
+        if (us != BZON_E_TYPE) ok_status(w, us);
     }
     ok_status(w, bzon_cursor_key(c, "hp", &again));
+    ok_status(w, bzon_cursor_key(c, "-1", &again));
+    ok_status(w, bzon_cursor_key(c, "fire", &again));
     ok_status(w, bzon_cursor_path(c, "/hero/tags/0", &again));
     ok_status(w, bzon_cursor_path(c, "/r/k/deep", &again));
+    ok_status(w, bzon_cursor_path(c, "/300/name", &again));
+    ok_status(w, bzon_cursor_path(c, "/18446744073709551615/-1", &again));
     FZ_CHECK(bzon_cursor_index(c, 0, &again) == BZON_E_TYPE);
     FZ_CHECK(bzon_cursor_key_id(c, 1, &again) == BZON_E_TYPE);
 }
@@ -183,6 +245,8 @@ static void visit(walk *w, bzon_cursor c, unsigned depth) {
     ok_status(w, bzon_cursor_path(c, "/tree/kids/1/next/v", &again));
     ok_status(w, bzon_cursor_path(c, "/sprites/hero/x", &again));
     ok_status(w, bzon_cursor_path(c, "/textures/ui~1button", &again));
+    ok_status(w, bzon_cursor_path(c, "/entities/7/name", &again));
+    ok_status(w, bzon_cursor_path(c, "/resist/poison", &again));
 }
 
 static void walk_reader(const bzon_almanac *a, const uint8_t *data, size_t size, const bzon_decode_opts *o,

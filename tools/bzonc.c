@@ -146,12 +146,19 @@ static void walk(names *nm, uint32_t off, const char *prefix, const char *field,
         break;
     }
     case BZON_MAP: {
-        str src = { 0 }, dp = { 0 };
+        /* An enum written in `keys` is named after the map, with _KEY: the map's values
+         * may be an enum too. */
+        str src = { 0 }, dp = { 0 }, kf = { 0 };
+        s_printf(&src, "%s/keys", source);
+        s_printf(&kf, "%s_KEY", field);
+        walk(nm, n->list, prefix, kf.p, src.p, data_path);
+        src.n = 0;
         s_printf(&src, "%s/values", source);
         s_printf(&dp, "%s/*", data_path);
         walk(nm, n->items, prefix, field, src.p, dp.p);
         free(src.p);
         free(dp.p);
+        free(kf.p);
         break;
     }
     case BZON_ENUM:
@@ -531,6 +538,8 @@ static const char *dump_name(const bzon_almanac *a, uint32_t off) {
 static void describe(str *out, const bzon_almanac *a, const bzal_node *n) {
     if (n->type == BZON_REF) s_printf(out, "$ref %s", dump_name(a, n->ref_name));
     else s_puts(out, k_types[n->type]);
+    if (n->type == BZON_MAP && bzal_map_key(a, n)->type != BZON_STRING)
+        s_printf(out, ", %s keys", k_types[bzal_map_key(a, n)->type]);
     if (bzal_is_nullable(n)) s_puts(out, ", nullable");
     if (bzal_is_fixed(n))
         s_printf(out, ", fixed %llu byte%s", (unsigned long long)n->size, n->size == 1 ? "" : "s");

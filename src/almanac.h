@@ -56,7 +56,7 @@ typedef struct bzal_node {
     uint64_t size;            /* S (SPEC §4.3) of a non-null value, if BZAL_F_INNER_FIXED */
     uint32_t count;           /* object: properties; array: prefix items; enum: values */
     uint32_t list;            /* object: bzal_prop[count]; array: uint32_t node[count];
-                                 enum: uint32_t string[count] */
+                                 enum: uint32_t string[count]; map: the keys node */
     uint32_t items;           /* array: items node, 0 = `items: false`;
                                  map: the values node;
                                  ref: the resolved target node (never itself a ref) */
@@ -144,6 +144,11 @@ static inline const bzal_key *bzal_keys(const bzon_almanac *a) {
  * Nullability must still be read from the original node (BZAL_F_EFF_NULLABLE). */
 static inline const bzal_node *bzal_resolve(const bzon_almanac *a, const bzal_node *n) {
     return n->type == BZON_REF ? bzal_node_at(a, n->items) : n;
+}
+
+/* The key type of a map: a string, integer or enum node (SPEC §6.6). */
+static inline const bzal_node *bzal_map_key(const bzon_almanac *a, const bzal_node *map) {
+    return bzal_resolve(a, bzal_node_at(a, map->list));
 }
 
 static inline bool bzal_is_nullable(const bzal_node *n) {

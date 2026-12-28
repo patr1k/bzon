@@ -45,6 +45,8 @@ if(BZON_BUILD_TOOLS)
                      alm_shared.h alm_shared.h)
     bzon_golden_test(golden_atlas ${CMAKE_CURRENT_SOURCE_DIR}/data/atlas.almanac.json
                      alm_atlas.h alm_atlas.h --no-data)
+    bzon_golden_test(golden_registry ${CMAKE_CURRENT_SOURCE_DIR}/data/registry.almanac.json
+                     alm_registry.h alm_registry.h --no-data)
 
     add_executable(bytes_edit bytes_edit.c)
     add_test(NAME bzon_cli COMMAND ${CMAKE_COMMAND}

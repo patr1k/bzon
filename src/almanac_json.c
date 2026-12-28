@@ -317,10 +317,8 @@ static bzon_schema *conv_schema(conv *c, const json_val *v, bool top, bool *requ
      * almanacs written before maps existed may carry them. */
     if (kw[KW_VALUES] && s->type == BZON_MAP && c->status == BZON_OK)
         s->values = conv_child(c, kw[KW_VALUES], "/values", NULL, 0, false, NULL);
-    if (kw[KW_KEYS] && s->type == BZON_MAP && c->status == BZON_OK) {
-        bzon_path_raw(&c->path, "/keys");
-        cfail(c, kw[KW_KEYS], "`keys` is reserved: map keys are always strings");
-    }
+    if (kw[KW_KEYS] && s->type == BZON_MAP && c->status == BZON_OK)
+        s->keys = conv_child(c, kw[KW_KEYS], "/keys", NULL, 0, false, NULL);
     return c->status == BZON_OK ? s : NULL;
 }
 
@@ -506,6 +504,13 @@ static void put_node_body(json_writer *w, const bzon_almanac *a, uint32_t off, i
             bzj_bool(w, false);
         }
     } else if (n->type == BZON_MAP) {
+        const bzal_node *k = bzal_node_at(a, n->list);
+        if (k->type != BZON_STRING || k->description) {
+            put_key(w, "keys");
+            bzj_begin_object(w);
+            put_node_body(w, a, n->list, 0);
+            bzj_end_object(w);
+        }
         put_key(w, "values");
         bzj_begin_object(w);
         put_node_body(w, a, n->items, 0);

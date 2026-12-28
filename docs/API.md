@@ -129,8 +129,10 @@ struct bzon_schema {
     const char *const *enum_values;  size_t enum_count;
     /* BZON_REF: name of an entry in bzon_almanac_desc.defs */
     const char *ref;
-    /* BZON_MAP: the schema of every value. Keys are always strings. */
+    /* BZON_MAP: the schema of every value, and of the keys: a string, an integer type
+     * or an enum, or a BZON_REF to one. keys == NULL means strings. */
     const bzon_schema *values;
+    const bzon_schema *keys;
 };
 
 typedef struct bzon_def { const char *name; const bzon_schema *schema; } bzon_def;
@@ -270,17 +272,29 @@ bzon_status bzon_cursor_key_id(bzon_cursor obj, uint16_t key_id, bzon_cursor *ou
 bzon_status bzon_cursor_index(bzon_cursor arr, uint64_t index,  bzon_cursor *out);
 uint64_t    bzon_cursor_count(bzon_cursor c);      /* array elements or map entries; 0 for anything else */
 
-/* Maps (SPEC §6.6). Keys are UTF-8 bytes with a length: they are not NUL-terminated
- * and may contain NUL. bzon_cursor_key(map, "name", &out) also works, for keys that
- * are C strings. */
-bzon_status bzon_cursor_map_get  (bzon_cursor map, const char *key, size_t key_len, bzon_cursor *out);
-/* Entry `index` in key order (ascending bytes). `key`, `key_len` and `value` may each
- * be NULL. The key points into the container. BZON_E_RANGE past the last entry. */
-bzon_status bzon_cursor_map_entry(bzon_cursor map, uint64_t index,
-                                  const char **key, size_t *key_len, bzon_cursor *value);
+/* Maps (SPEC §6.6). bzon_cursor_map_get takes the key as text and works on every map:
+ * a string key is its bytes (with a length: not NUL-terminated, and NUL is allowed),
+ * an integer key is the number in plain decimal ("300", "-5"), an enum key is the
+ * value's name. Text that is no key of the map's type is BZON_E_NOT_FOUND.
+ * bzon_cursor_key(map, "name", &out) does the same for a C string. */
+bzon_status bzon_cursor_map_get     (bzon_cursor map, const char *key, size_t key_len, bzon_cursor *out);
+/* Integer and enum keys by number, with no parsing: an integer key by value, an enum
+ * key by its index. BZON_E_TYPE on a map with string keys. */
+bzon_status bzon_cursor_map_get_int (bzon_cursor map, int64_t key,  bzon_cursor *out);
+bzon_status bzon_cursor_map_get_uint(bzon_cursor map, uint64_t key, bzon_cursor *out);
+
+/* Entry `index` in key order: ascending bytes for strings, numeric for integers, by
+ * index for enums. BZON_E_RANGE past the last entry. The key comes as a cursor of the
+ * map's key type: read it with bzon_cursor_string, _int, _uint or _enum. Works on
+ * every map. `key` and `value` may each be NULL. */
+bzon_status bzon_cursor_map_entry_at(bzon_cursor map, uint64_t index, bzon_cursor *key, bzon_cursor *value);
+/* The shortcut for string keys: the key points into the container. `key`, `key_len`
+ * and `value` may each be NULL. BZON_E_TYPE on a map with integer or enum keys. */
+bzon_status bzon_cursor_map_entry   (bzon_cursor map, uint64_t index,
+                                     const char **key, size_t *key_len, bzon_cursor *value);
 
 /* RFC 6901 JSON pointer, e.g. "/3/employee/projects/0/tasks/1/title". "" = c itself.
- * A segment under a map is a key, with "~1" for "/" and "~0" for "~". */
+ * A segment under a map is a key as text, with "~1" for "/" and "~0" for "~". */
 bzon_status bzon_cursor_path (bzon_cursor c, const char *pointer, bzon_cursor *out);
 
 /* Scalar access. Integer accessors accept any integer type whose value fits
@@ -332,7 +346,7 @@ A cursor checks only the bytes it reads. On a container that was not validated a
 
 For per-value compression, strings and blobs share one set of `data` accessors. The type check (string vs blob) is the only difference between them.
 
-A map lookup is a binary search over the map's key table. It reads none of the values, so finding one texture among thousands in a memory-mapped pack touches a few pages of keys and then that texture. On a container that was not validated, a map whose keys are out of order can make a lookup miss a key that is there. It cannot make one read out of bounds.
+A map lookup is a binary search over the map's keys. It reads none of the values, so finding one texture among thousands in a memory-mapped pack touches a few pages of keys and then that texture. On a container that was not validated, a map whose keys are out of order can make a lookup miss a key that is there. It cannot make one read out of bounds.
 
 ```c
 bzon_cursor textures, tex;
@@ -345,6 +359,24 @@ for (uint64_t i = 0, n = bzon_cursor_count(textures); i < n; i++) {   /* every e
     printf("%.*s\n", (int)key_len, key);
 }
 ```
+
+With integer or enum keys (`"keys": { "type": "u32" }`, or an enum), the keys are a packed column of numbers and a lookup compares numbers:
+
+```c
+bzon_cursor entities, e, key;
+if (bzon_cursor_key_id(bzon_root(r), ALM_WORLD_KEY_ENTITIES, &entities) == BZON_OK &&
+    bzon_cursor_map_get_uint(entities, entity_id, &e) == BZON_OK) { /* ... */ }
+
+bzon_cursor_map_get_uint(resist, ALM_WORLD_ELEMENT_POISON, &e);     /* an enum key, by its constant */
+
+for (uint64_t i = 0, n = bzon_cursor_count(entities); i < n; i++) {   /* in numeric order */
+    uint64_t id;
+    if (bzon_cursor_map_entry_at(entities, i, &key, &e) != BZON_OK) break;
+    bzon_cursor_uint(key, &id);
+}
+```
+
+The text form reaches the same entries, so paths need nothing special: `bzon_cursor_path(root, "/entities/300/name", &out)`. It accepts exactly one spelling of each number. `"0300"` is not a key, and is not found.
 
 Example: read one field from a large roster without touching anything else.
 
@@ -422,14 +454,14 @@ const void *bzon_value_blob  (const bzon_value *v, size_t *len);
 | string | STRING | must be valid UTF-8 → `BZON_E_TYPE`; with `length`, exactly that many bytes |
 | blob | BLOB, or STRING holding **base64** | base64 is how blobs travel through JSON: standard alphabet, padded, no whitespace |
 | array / object | ARRAY / OBJECT | object keys must exist in the almanac (unless `BZON_ENC_IGNORE_UNKNOWN`) |
-| map | OBJECT | any keys, each valid UTF-8 → `BZON_E_TYPE`; the encoder sorts them, so the order of the tree's members does not matter |
+| map | OBJECT | string keys: any, each valid UTF-8 → `BZON_E_TYPE`. Integer keys: the number in plain decimal (`"300"`, `"-5"`); other text (`"0300"`, `"+5"`, `"3.0"`) → `BZON_E_TYPE`, a number the key type cannot hold → `BZON_E_RANGE`. Enum keys: a listed value → `BZON_E_TYPE`. The encoder sorts the entries, so the order of the tree's members does not matter |
 | nullable anything | NULL also accepted | |
 
 Other encoding errors are `BZON_E_TYPE` too: a missing `required` property, an unknown key, or an array with the wrong number of elements. `err->path` is a JSON pointer to the failing value in the tree (for example `/employee/projects/0/tasks/1/status`). `bzon_encode_json` also sets `err->offset` to the value's position in the JSON text and starts the message with `line L, column C: `.
 
 `bzon_json_parse` makes INT for integers that fit `int64_t`, UINT for larger ones up to `UINT64_MAX`, and FLOAT for every other number. A repeated object key replaces the earlier value.
 
-Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums. A map decodes to an OBJECT whose members are in key order (ascending bytes), whatever order they were encoded from: a map does not keep insertion order.
+Decoding produces INT for signed types, UINT for unsigned types, FLOAT for floats, and STRING (the name) for enums. A map decodes to an OBJECT whose members are in key order, whatever order they were encoded from: a map does not keep insertion order. That is ascending bytes for string keys, numeric order for integer keys (`"2"` before `"10"`), and the enum's own order for enum keys. Integer and enum keys become the member names, as the same text the encoder takes.
 
 Tree and JSON object keys are NUL-terminated strings, so a map key that contains a NUL byte can be read through cursors but not built with `bzon_object_set`. Since `bzon_object_set` and `bzon_json_parse` replace a repeated key, a tree never holds a map key twice; in JSON input, the last value of a repeated key wins.
 
@@ -536,7 +568,7 @@ For the scene-graph almanac (SPEC §4.7, Example 3), `bzonc scene.almanac.json -
 #include <bzon.h>
 
 /* Fails at build time, not at runtime, if libbzon's layout changed since generation. */
-#if BZON_ALMANAC_LAYOUT_VERSION != 3
+#if BZON_ALMANAC_LAYOUT_VERSION != 4
 #error "alm_scene.h is stale: regenerate it with this libbzon's bzonc"
 #endif
 
@@ -580,6 +612,7 @@ Naming rules:
 
 - **Key constants** are `PREFIX_KEY_` plus the property's schema path, upper-cased, with array and map levels dropped (map keys are data, and have no constants). A path that passes through a `$defs` entry starts at the definition's name, as in `NODE_NAME` above. So `/employee/department/manager/name` becomes `ALM_EMPLOYEES_KEY_EMPLOYEE_DEPARTMENT_MANAGER_NAME`.
 - **Enum constants** are `PREFIX_<FIELD>_<VALUE>`, and the type is `prefix_<field>`. FIELD is the name of the property that holds the enum, also through arrays (`tags: {items: {enum: …}}` gives `TAGS`). It is the definition's name for an enum that is itself a `$defs` entry, and `ROOT` for an enum root. A property that refers to a `$defs` enum uses that definition's type, which is emitted once.
+- An enum written in a map's `keys` is named FIELD`_KEY` (`slots: {keys: {enum: …}}` gives `PREFIX_SLOTS_KEY_<VALUE>` and `prefix_slots_key`), which keeps it apart from an enum in the same map's values. Pass these constants to `bzon_cursor_map_get_uint`. A `keys` that refers to a `$defs` enum uses that definition's type.
 - Enums with the same FIELD and the same values (say `status` in two objects) are emitted once. If their values differ, `bzonc` fails and names both.
 - Characters other than ASCII letters and digits become `_`, one per character (so `état` gives `_TAT`). If the whole prefix starts with a digit, it gets a `_` in front. Name parts are upper-cased as they are, so `projectId` gives `PROJECTID`.
 - If two generated names collide after this cleanup, `bzonc` fails and names both sources, rather than inventing a suffix. This covers keys, enum constants, enum types, and the fixed names (`PREFIX_ID`, `PREFIX_FINGERPRINT`, `PREFIX_H`, `prefix_bzal`, `prefix_load`).
@@ -640,7 +673,7 @@ bzon validate -a almanac.json in.bzon [--utf8]   # includes CRC-32 and inflating
 - **`--max-size SIZE`** works with every command. It sets `max_uncompressed_size`, the limit on inflated data (default 1 GiB), for example `--max-size 4G`. A file encoded with a higher limit needs it for reading too.
 - **`encode`** writes only on success. It takes `-z`/`--compress`, `--level N`, `--no-checksum`, `--no-value-compression` and `--ignore-unknown`. Errors point into the JSON as `file:line:column: error: message (at /path)`.
 - **`decode`** and **`validate`** report errors in containers as `file: error: message (at /path, byte N)`. Offsets in a compressed container count in its inflated layout. `--utf8` also checks strings.
-- **`get`** reads lazily: only the path and the subtree it selects are checked. A map key in the path is escaped as in any JSON pointer: `/textures/ui~1button` for the key `ui/button`. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
+- **`get`** reads lazily: only the path and the subtree it selects are checked. A map key in the path is escaped as in any JSON pointer: `/textures/ui~1button` for the key `ui/button`. Integer and enum keys are written as text: `/entities/300/name`, `/resist/poison`. It prints the subtree as JSON (`--pretty` to indent). `--raw` writes a string's or blob's bytes instead, inflated if needed: the way to pull a binary asset out of a file.
 - **`inspect`** decodes the header by hand, so it can describe broken files. It checks the schema fingerprint and the CRC-32 trailer, then lists every value as `offset size path value`:
   - the offset is where the value's payload starts;
   - the value shows key ids, the array or map layout, and the stored versus inflated size of compressed values;
@@ -720,3 +753,4 @@ All complete as of 1.0.
 7. **Validation pass, fuzzers, `bzon` data tool.**
 8. **Benchmarks**: encode/decode throughput and random-access latency compared with parsing JSON ([BENCHMARKS.md](BENCHMARKS.md)).
 9. **Maps** (SPEC §6.6): the `map` type, sorted keys with an offset table, binary-search lookup through cursors. Golden test: SPEC §8's 31 bytes.
+10. **Integer and enum map keys**: the `keys` schema, a packed key column sorted by value, lookups by number. Golden test: SPEC §8's second map example.

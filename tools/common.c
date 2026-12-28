@@ -169,6 +169,25 @@ const char *const tool_type_names[] = {
     "enum", "string", "blob", "array", "object", "$ref", "map"
 };
 
+bool tool_map_key_text(bzon_cursor key, char num[24], const char **text, size_t *len) {
+    bzon_type t = bzon_cursor_type(key);
+    if (t == BZON_STRING) return bzon_cursor_string(key, text, len) == BZON_OK;
+    if (t == BZON_ENUM) {
+        if (bzon_cursor_enum(key, NULL, text) != BZON_OK) return false;
+        *len = strlen(*text);
+        return true;
+    }
+    int64_t i;
+    uint64_t u;
+    int n;
+    if (bzon_cursor_uint(key, &u) == BZON_OK) n = snprintf(num, 24, "%llu", (unsigned long long)u);
+    else if (bzon_cursor_int(key, &i) == BZON_OK) n = snprintf(num, 24, "%lld", (long long)i);
+    else return false;
+    *text = num;
+    *len = (size_t)n;
+    return true;
+}
+
 void tool_preview(str *out, const uint8_t *p, size_t n, size_t max) {
     size_t k = n > max ? max : n;
     while (k < n && k > 0 && (p[k] & 0xC0) == 0x80) k--;

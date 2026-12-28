@@ -365,6 +365,7 @@ typedef struct row {
     bzon_cursor c;
     const char *key;        /* object member or map entry, else NULL; key_len bytes */
     size_t      key_len;
+    char        num[24];    /* the text of an integer map key, when `key` points here */
     bool        has_id;     /* an object member: */
     uint16_t    id;         /* its key identifier */
     uint64_t    index;
@@ -579,8 +580,11 @@ static bool level_row(const level *lv, uint64_t i, row *out) {
         out->has_id = true;
         out->id = lv->kids[i].id;
     } else if (lv->kind == L_MAP) {
-        out->ok = bzon_cursor_map_entry(lv->c, i, &out->key, &out->key_len, &out->c) == BZON_OK;
-        if (!out->ok && bzon_cursor_map_entry(lv->c, i, &out->key, &out->key_len, NULL) != BZON_OK) out->key = NULL;
+        bzon_cursor kc;
+        out->ok = bzon_cursor_map_entry_at(lv->c, i, &kc, &out->c) == BZON_OK;
+        if ((!out->ok && bzon_cursor_map_entry_at(lv->c, i, &kc, NULL) != BZON_OK) ||
+            !tool_map_key_text(kc, out->num, &out->key, &out->key_len))
+            out->key = NULL;
     } else {
         out->ok = bzon_cursor_index(lv->c, i, &out->c) == BZON_OK;
     }
@@ -793,6 +797,8 @@ static void schema_text(bzon_cursor c, str *d) {
     const bzal_node *t = cur_node(&c);
     s_puts(d, tool_type_names[t->type]);
     if (t->type == BZON_ENUM) s_printf(d, " of %u", t->count);
+    if (t->type == BZON_MAP && bzal_map_key(c.reader->a, t)->type != BZON_STRING)
+        s_printf(d, " with %s keys", tool_type_names[bzal_map_key(c.reader->a, t)->type]);
     if (t->flags & BZAL_F_EFF_NULLABLE) s_puts(d, ", nullable");
     if (t->flags & BZAL_F_COMPRESS) s_puts(d, ", compress");
     if (t->flags & BZAL_F_HAS_LENGTH) s_printf(d, ", length %llu", (unsigned long long)t->length);
@@ -1161,6 +1167,7 @@ static void draw_archive(app *a, int *cur_row, int *cur_col) {
         int st = at == lv->sel ? S_REV : 0, y = top + i;
         if (at == lv->sel) {
             sel = r;
+            if (r.key == r.num) sel.key = sel.num;
             have_sel = true;
         }
         fr_puts(y, st, at == lv->sel ? "> " : "  ");

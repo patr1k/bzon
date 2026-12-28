@@ -20,7 +20,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 /* Container fuzzers start with one selector byte: bits 0-2 pick the almanac,
  * bits 3-7 are target-specific flags. */
-enum { FZ_ALMANAC_COUNT = 6 };
+enum { FZ_ALMANAC_COUNT = 7 };
 const bzon_almanac *fz_almanac(unsigned selector);   /* loaded once, never freed */
 const char         *fz_almanac_name(unsigned index);  /* "employees", "bios", ... */
 

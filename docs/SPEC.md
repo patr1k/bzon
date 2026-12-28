@@ -54,7 +54,7 @@ Non-goals:
 | `blob`   | Arbitrary bytes                           | `length` if fixed, else variable |
 | `array`  | Ordered list of values                    | see §6.5                         |
 | `object` | Fixed set of named properties (keys)      | variable                         |
-| `map`    | String keys chosen by the data, each with a value of one schema | variable   |
+| `map`    | Keys chosen by the data (strings, integers or enum values), each with a value of one schema | variable |
 
 Any schema node can be marked `nullable`, which adds `null` as a legal value (§6.2).
 
@@ -92,7 +92,7 @@ The top level of an almanac document is a schema node (§4.2) plus these fields:
 | `items`       | array                       | Schema for elements, or `false` for no elements beyond `prefixItems`. |
 | `prefixItems` | array                       | Array of schemas for leading positional elements (a tuple). |
 | `values`      | map                         | Schema of every value in the map (§6.6). |
-| `keys`        | map                         | Reserved for a later version. Keys are always strings. |
+| `keys`        | map                         | Schema of the keys: `string`, an integer type or an enum (§6.6). Strings if omitted. |
 | `$ref`        | all                         | `"#/$defs/<name>"`. The node takes on the referenced schema. It may also carry `required`, `nullable` and `description`, which apply at the point of use. |
 
 Rules:
@@ -100,7 +100,8 @@ Rules:
 - Unknown keywords are **ignored**, so almanacs may carry JSON Schema validation keywords such as `minimum` or `pattern`. Unknown `type` values are an error.
 - An `array` node MUST have `items`, `prefixItems`, or both. If `prefixItems` is given and `items` is omitted, `items` defaults to `false`.
 - When `items` is `false`, the array has **exactly** `len(prefixItems)` elements.
-- A `map` node MUST have `values`. It MUST NOT have `length`, and it MUST NOT have `keys`: compilers reject `keys` on a map, so that an almanac written for a later version is never compiled with its key type ignored. On nodes of other types, `values` and `keys` are unknown keywords.
+- A `map` node MUST have `values`, and MUST NOT have `length`. On nodes of other types, `values` and `keys` are unknown keywords.
+- The `keys` schema of a map MUST be `string`, one of the eight integer types, or an enum, written directly or as a `$ref` that resolves to one. It MUST NOT be nullable, on the node itself or anywhere along its `$ref` chain, and MUST NOT have `length`, `max_length` or `compress`. `"keys": { "type": "string" }` means the same as leaving `keys` out.
 - When `length` is given on an array with `prefixItems`, `length` MUST be ≥ `len(prefixItems)`. If `items` is `false`, `length` MUST equal `len(prefixItems)`.
 - Property names are UTF-8 strings and MUST be unique within an object. Enum values and `$defs` names MUST be unique too.
 - Every keyword may appear at most once in a node. `$id` and `$defs` are allowed only at the top level.
@@ -155,7 +156,7 @@ for (name, def) in $defs, in document order: visit(def)
 
 Notes:
 
-- Array elements, `prefixItems` entries, map `values` and `$defs` entries do **not** get identifiers of their own. Only named properties do. The keys of a map are data, not properties: they have no identifiers, however many there are.
+- Array elements, `prefixItems` entries, map `values` and `$defs` entries do **not** get identifiers of their own. Only named properties do. The keys of a map are data, not properties, whatever their type: they have no identifiers, however many there are.
 - A definition used through `$ref` in several places shares one set of identifiers. That works because decoders always interpret an identifier relative to the object schema that contains it.
 - The highest identifier MUST be ≤ 65535.
 - **Property order in the JSON almanac matters.** JSON parsers and tools that reorder object keys will change the identifiers. The reference implementation preserves document order.
@@ -292,6 +293,36 @@ The root is a `$ref`, so the root contributes no identifiers. `vec3` has no prop
 
 Key identifiers: `name`=1, `stats`=2, `textures`=3. The names of the stats and of the textures are chosen by each file, not by the almanac. `stats` has fixed-size values, so it is a packed map (§6.6). `textures` is not: each texture is found, and inflated, on its own.
 
+#### Example 5: World state (`map` with integer and enum keys)
+
+```json
+{
+  "$schema": "https://patr1k.github.io/bzon/almanac/v0/schema.json",
+  "$id": "game/world-v1",
+  "description": "World state",
+  "$defs": {
+    "element": { "enum": ["fire", "ice", "poison"] }
+  },
+  "type": "object",
+  "properties": {
+    "entities": {
+      "type": "map",
+      "keys": { "type": "u32" },
+      "values": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "required": true },
+          "weak": { "$ref": "#/$defs/element" }
+        }
+      }
+    },
+    "resist": { "type": "map", "keys": { "$ref": "#/$defs/element" }, "values": { "type": "f32" } }
+  }
+}
+```
+
+Key identifiers: `entities`=1, `name`=2, `weak`=3, `resist`=4. `entities` is found by entity id: each key is 4 bytes, and a lookup is a binary search over a column of `u32`. `resist` has at most three entries, one per element, each a 1-byte key and a 4-byte value.
+
 More almanacs, for the files in `samples/`, are in `samples/*.almanac.json`.
 
 ### 4.8 Schema fingerprint
@@ -319,7 +350,7 @@ It is the **CRC-32** of §5.4 over the byte string `node(root) | u32 D | node(de
    - `array`: the number of `prefixItems`, u32, and the `node` of each; then a u8 that is `1` if `items` is a schema, followed by `node(items)`, and `0` otherwise.
    - `enum`: the number of values, u32; then `str(value)` for each, in order.
    - `$ref`: the zero-based position of the definition in `$defs`, u32. References are not followed.
-   - `map`: the type code of its keys, u8, which is always `13` (`string`); then `node(values)`.
+   - `map`: the type code of its keys, u8: `13` for strings, an integer type's code, or `12` for an enum. For an enum the number of values (u32) and `str(value)` for each follow, as in an enum node. Then `node(values)`. A `keys` schema written as a `$ref` is followed here: the map hashes as if the key type were written in place, since the data depends on nothing else.
 
 `$id`, `description`, `max_length`, `required` and the *names* of definitions are left out. None of them changes the meaning of a byte, so editing them keeps existing files readable. (If a property becomes `required`, files that lack it are still rejected, by the check in §10.)
 
@@ -331,9 +362,11 @@ Test vectors, for the almanacs in §4.7:
 | Example 2 (Student roster) | `0xbb4362de` |
 | Example 3 (Scene) | `0x9feb1d32` |
 | Example 4 (Asset pack) | `0xd296e116` |
+| Example 5 (World state) | `0xacbe0332` |
 | `{ "$id": 4, "type": "map", "values": { "type": "u16" } }` (§8) | `0x837c6d37` |
+| `{ "$id": 7, "type": "map", "keys": { "type": "u32" }, "values": { "type": "u16" } }` (§8) | `0xb0932350` |
 
-Example 1's byte string starts `10 00 05 00 00 00 | 0D 00 00 00 "streetAddress" 0D 00 | 04 00 00 00 "city" 0D 00 | …` and ends with `D`, `00 00 00 00`. The whole byte string of the last almanac is `12 00 0D | 03 00 | 00 00 00 00`: a map of string keys, its `u16` values, and `D`.
+Example 1's byte string starts `10 00 05 00 00 00 | 0D 00 00 00 "streetAddress" 0D 00 | 04 00 00 00 "city" 0D 00 | …` and ends with `D`, `00 00 00 00`. The whole byte strings of the last two almanacs are `12 00 0D | 03 00 | 00 00 00 00` and `12 00 05 | 03 00 | 00 00 00 00`: a map, the type code of its keys, its `u16` values, and `D`.
 
 The fingerprint guards against mistakes. It is not a security mechanism: different almanacs with the same fingerprint can be constructed.
 
@@ -508,18 +541,28 @@ When `N` is not fixed, `len` equals the size of everything after the `len` field
 
 ### 6.6 Maps
 
-A map holds **N** entries. Each entry is a **key**, a UTF-8 string of zero or more bytes, and a value of the map's `values` schema. No two entries of a map have the same key. The map is **packed** if `values` is fixed-size (§4.3). As for arrays, this is decided from the almanac alone.
+A map holds **N** entries. Each entry is a **key** and a value of the map's `values` schema. No two entries of a map have the same key. The keys of a map all have one type, given by its `keys` schema (§4.2): UTF-8 strings of zero or more bytes, integers of one type, or values of one enum. The map is **packed** if `values` is fixed-size (§4.3). As for arrays, all of this is decided from the almanac alone.
 
 A map is never fixed-size, so its value encoding is always `len` + payload (§6.2). The payload keeps the keys apart from the values:
 
-| Packed? | Payload |
-|---|---|
-| yes | `N (uW)` · `kend[0..N-1] (uW each)` · `keys…` · `values…` |
-| no  | `N (uW)` · `kend[0..N-1] (uW each)` · `vend[0..N-1] (uW each)` · `keys…` · `values…` |
+| Keys | Packed? | Payload |
+|---|---|---|
+| strings | yes | `N (uW)` · `kend[0..N-1] (uW each)` · `keys…` · `values…` |
+| strings | no  | `N (uW)` · `kend[0..N-1] (uW each)` · `vend[0..N-1] (uW each)` · `keys…` · `values…` |
+| integers, enum | yes | `N (uW)` · `keys (N·K)` · `values…` |
+| integers, enum | no  | `N (uW)` · `vend[0..N-1] (uW each)` · `keys (N·K)` · `values…` |
 
-**Keys** are stored back to back in the key region, with no terminator and no length of their own. `kend[i]` is the offset just past the end of key `i`, measured from the start of the key region (the first byte after the tables). Key `i` occupies `[kend[i−1], kend[i])`, with `kend[−1] = 0`, so its length is the difference of two table entries. The table is non-decreasing, and `kend[N−1]` is the size of the key region, which is also where the value region starts.
+**String keys** are stored back to back in the key region, with no terminator and no length of their own. `kend[i]` is the offset just past the end of key `i`, measured from the start of the key region (the first byte after the tables). Key `i` occupies `[kend[i−1], kend[i])`, with `kend[−1] = 0`, so its length is the difference of two table entries. The table is non-decreasing, and `kend[N−1]` is the size of the key region, which is also where the value region starts.
 
-**Entries are sorted by key**, strictly ascending. Keys are compared as strings of unsigned bytes, and a key sorts before every longer key that it is a prefix of. (For UTF-8 this is also code point order.) No normalisation is applied: two keys are the same key only if their bytes are equal. The order makes duplicates detectable, gives every map exactly one encoding, and lets a reader find a key by binary search (§7).
+**Integer and enum keys** have a fixed size `K`: that of the integer type, or of the enum's index (§6.3). They need no table. Key `i` is the `K` bytes at `i·K` of the key region, encoded as a scalar of its type (little-endian; two's complement for signed types; the index for an enum). The key region is exactly `N·K` bytes.
+
+**Entries are sorted by key**, strictly ascending:
+
+- String keys are compared as strings of unsigned bytes, and a key sorts before every longer key that it is a prefix of. (For UTF-8 this is also code point order.) No normalisation is applied: two keys are the same key only if their bytes are equal.
+- Integer keys are compared by value, so negative keys come first. This is not the order of their stored bytes.
+- Enum keys are compared by index: the order of the values in the almanac.
+
+The order makes duplicates detectable, gives every map exactly one encoding, and lets a reader find a key by binary search (§7).
 
 **Values** fill the rest of the payload, in the same order as their keys:
 
@@ -528,13 +571,21 @@ A map is never fixed-size, so its value encoding is always `len` + payload (§6.
 
 An empty map is `N = 0` and nothing else.
 
-> Keys cost the same `W` bytes each as a length prefix would. Keeping them together, apart from the values, means that a lookup reads only the key table and key bytes. It never touches a value, however large the values are.
+> String keys cost the same `W` bytes each as a length prefix would. Keeping keys together, apart from the values, means that a lookup reads only the key table and key bytes, or the packed column of integer keys. It never touches a value, however large the values are.
 
 Rules:
 
 - Encoders MUST write the entries in key order. A map cannot hold the same key twice, so an encoder's input must not either. (Text formats can repeat a key. The reference library's JSON front end keeps the last value, as it does for object properties.)
-- Keys are strings: encoders MUST reject a key that is not valid UTF-8. Decoders check keys when they check strings (§10).
+- Encoders MUST reject a string key that is not valid UTF-8. Decoders check string keys when they check strings (§10).
+- An enum key MUST be an index of its enum. Every value of an integer type is a valid key.
 - A map stores no other order. If the order of entries matters, use an array.
+
+**Keys as text.** Formats whose object keys are strings, JSON among them, and JSON pointers into the data, write an integer or enum key as text:
+
+- an integer key is its value in decimal, in exactly one form: the digits without leading zeros, with `-` in front if it is negative. `0` is `0`. So `300` and `-5` are keys, and `0300`, `+5`, `-0`, `3e2` and `5.0` are not;
+- an enum key is the value's string.
+
+An encoder that takes such text MUST reject text that is not in this form, a number that its key type cannot hold, and a string that its enum does not list. It MUST NOT read `007` as `7`: two different texts would then name one key, and one entry would silently replace the other. A decoder writes keys in the same form, and entries in their stored order, so a map with integer keys comes out in numeric order (`"2"` before `"10"`).
 
 For example, `{"hp": 100, "mp": 30}` as a map of `u16`, with W=2:
 
@@ -544,6 +595,15 @@ For example, `{"hp": 100, "mp": 30}` as a map of `u16`, with W=2:
 02 00 04 00        kend: "hp" ends at 2, "mp" at 4
 68 70 6D 70        keys: "hp" "mp"
 64 00 1E 00        values: 100, 30 (packed, so no vend)
+```
+
+And `{7: 100, 300: 30}` with `u32` keys, which is the same size although its keys are 4 bytes each:
+
+```
+0E 00                      len 14
+02 00                      N = 2
+07 00 00 00 2C 01 00 00    keys: 7, 300 (no kend)
+64 00 1E 00                values: 100, 30
 ```
 
 ### 6.7 Root
@@ -564,7 +624,7 @@ To **look up key `k`** in an object: map `k` to its identifier with the almanac,
 
 To **index element `i`** in an array: read `N` (or take it from the almanac), then either compute the packed position or read `end[i−1]` and `end[i]` from the table.
 
-To **look up key `k`** in a map: read `N`, then binary-search the entries. Each step reads `kend[i−1]` and `kend[i]` and compares the key bytes between them with `k`. Once entry `i` is found, its value is at `i·S` of the value region (packed), or between `vend[i−1]` and `vend[i]`. To visit every entry in key order, read entries `0` to `N−1` the same way.
+To **look up key `k`** in a map: read `N`, then binary-search the entries. With string keys, each step reads `kend[i−1]` and `kend[i]` and compares the key bytes between them with `k`. With integer or enum keys, each step reads the `K` bytes at `i·K` and compares numbers. Once entry `i` is found, its value is at `i·S` of the value region (packed), or between `vend[i−1]` and `vend[i]`. To visit every entry in key order, read entries `0` to `N−1` the same way.
 
 Cost guarantees:
 
@@ -636,6 +696,25 @@ A map, with the almanac `{ "$id": 4, "type": "map", "values": { "type": "u16" } 
 BB 35 08 2F              CRC-32 of the 17 data-section bytes = 0x2F0835BB
 ```
 
+The same values under integer keys, with the almanac `{ "$id": 7, "type": "map", "keys": { "type": "u32" }, "values": { "type": "u16" } }`, encoding `{ "300": 30, "7": 100 }`:
+
+```
+2C B0                    magic
+01                       version 1
+07 00                    almanac ID 7
+10                       flags: C=1 (CRC trailer), I=1, W=2, not compressed
+50 23 93 B0              schema fingerprint 0xB0932350 (§4.8)
+
+00                       root identifier 0
+0E 00                    root map payload length = 14
+02 00                      N = 2 entries
+07 00 00 00                key 7
+2C 01 00 00                key 300: in numeric order, with no key table
+64 00 1E 00                values 100, 30
+
+12 09 30 14              CRC-32 of the 17 data-section bytes = 0x14300912
+```
+
 A Student roster (Example 2) root is a variable-count array of objects. It uses the "count not fixed, not packed" layout: `00 | len | N | end[0..N-1] | obj0 obj1 …`. Each `objᵢ` is a bare sequence of key blocks with no `len` of its own. Finding `firstName` of student 41 takes two table reads plus one key-block check.
 
 ---
@@ -660,7 +739,7 @@ Input must be treated as untrusted. A conforming decoder MUST:
 - reject out-of-range enum indices, invalid `bool` bytes, invalid presence tags and reserved codec tags;
 - when it inflates a compressed value (§6.3), reject it if the inflated size differs from the declared size, and count that size against the maximum uncompressed size;
 - reject key blocks that are out of order, duplicated, unknown, or that leave a `required` key missing;
-- reject a map whose key table is not non-decreasing or whose last entry runs past the map, whose value region does not match its entry count (packed) or its value table, or whose keys are not strictly ascending (§6.6);
+- reject a map whose key table is not non-decreasing or whose last entry runs past the map, whose key column (integer and enum keys) runs past the map, whose value region does not match its entry count (packed) or its value table, whose keys are not strictly ascending in the order of their type, or which has an enum key outside its enum (§6.6);
 - enforce a nesting-depth limit (needed for recursive almanacs) and a maximum uncompressed size.
 
 UTF-8 validity of strings, and of map keys, is **not** checked by default, for speed. Implementations SHOULD offer it as an option.
@@ -673,6 +752,6 @@ A lazy reader (cursor) checks only the bytes it touches. In particular, a map lo
 
 1. **Schema evolution.** Explicit, stable key ids (e.g. `"$key": 12` on a property) would let almanacs grow without breaking old files.
 2. **Omitting ids for required properties.** Required properties could be stored in order without identifiers, saving `I` bytes each, at the cost of a second key-block form.
-3. **Typed map keys.** Maps (§6.6) have string keys. Integer or enum keys (entity id → record) could be stored packed, with no key table. The `keys` keyword and the key type code in the fingerprint (§4.8) are reserved for this.
+3. **Other map key types.** Keys are strings, integers or enum values (§6.6). Composite keys (a pair of ids, say) and fixed-length blob keys (hashes, UUIDs) would fit the packed key column.
 4. **Non-string enum values.**
 5. **Other per-value codecs** (e.g. zstd or LZ4 for faster blob inflation) could use the reserved codec tags (§6.3).

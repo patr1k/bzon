@@ -78,6 +78,19 @@ run(0 "\n /sprites/hero  object, 2 of 2 keys present.*\n> x +s16 +-5\n.*\n path 
 run(0 "\n /tree/r/k/deep  map, 0 entries, value table.*\n  \\(no entries\\)\n"
     "^$" "${M}" m.bzon --play "jjjj<enter><end><enter><enter><enter>")
 
+# Maps with integer and enum keys: the key is shown, and used in paths, as its text.
+set(R "${SRC}/tests/data/registry.almanac.json")
+bzon(encode -a "${R}" "${SRC}/tests/data/registry.json" -o r.bzon)
+run(0 "\n /entities  map, 4 entries, value table, [0-9]+ bytes at offset [0-9]+\n.*\n  0 +object +{1 key}\n  7 +object +{1 key}\n> 300 +object +{2 keys}\n  4294967295 +object +{2 keys}\n.*\n path     /entities/300\n schema   object\n"
+    "^$" "${R}" r.bzon --play "<enter>jj")
+run(0 "\n /entities/300  object, 2 of 2 keys present.*\n> hp +u16 +7\n.*\n path     /entities/300/hp\n"
+    "^$" "${R}" r.bzon --play "<enter>jj<enter>j")
+run(0 "\n /offsets  map, 5 entries, value table.*\n> -128 +string +\"min\"\n  -1 +string +\"neg\"\n.*\n path     /offsets/-128\n"
+    "^$" "${R}" r.bzon --play "j<enter>")
+run(0 "\n> resist +map +{2 entries}\n.*\n schema   map with enum keys; key 5, optional\n" "^$" "${R}" r.bzon --play "jj")
+run(0 "\n /resist  map, 2 entries, packed values.*\n  fire +f32 +1.5\n> poison +f32 +0.5\n.*\n path     /resist/poison\n"
+    "^$" "${R}" r.bzon --play "jj<enter>j")
+
 # The value viewer: hex for a blob, text for a string.
 run(0 "^ ibzon full\\.bzon\n /data  blob, nullable, compress\n stored   [^\n]*\n[^\n]*\n 00000000  00 01 02 00 01 02 00 01  02 00 01 02 00 01 02 00  \\|\\.+\\|\n.*\n rows 1-8 of 8, 120 bytes\n"
     "^$" "${F}" full.bzon --play "${to_data}<enter>")

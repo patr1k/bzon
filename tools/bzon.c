@@ -300,9 +300,12 @@ static void inspect_value(insp *x, bzon_cursor c, long depth, uint16_t key_id) {
         if (t->type == BZON_ARRAY)
             s_printf(&d, "array, %llu element%s, %s", (unsigned long long)n, n == 1 ? "" : "s",
                      (t->flags & BZAL_F_PACKED) ? "packed" : "offset table");
-        else if (t->type == BZON_MAP)
-            s_printf(&d, "map, %llu entr%s, %s", (unsigned long long)n, n == 1 ? "y" : "ies",
-                     (t->flags & BZAL_F_PACKED) ? "packed values" : "value table");
+        else if (t->type == BZON_MAP) {
+            const bzal_node *kn = bzal_map_key(x->r->a, t);
+            s_printf(&d, "map, %llu entr%s, ", (unsigned long long)n, n == 1 ? "y" : "ies");
+            if (kn->type != BZON_STRING) s_printf(&d, "%s keys, ", tool_type_names[kn->type]);
+            s_puts(&d, (t->flags & BZAL_F_PACKED) ? "packed values" : "value table");
+        }
         else
             s_puts(&d, "object");
     } else {
@@ -321,7 +324,10 @@ static void inspect_value(insp *x, bzon_cursor c, long depth, uint16_t key_id) {
     if (t->type == BZON_MAP) {
         uint64_t n = bzon_cursor_count(c);
         size_t len;
-        for (; index < n && bzon_cursor_map_entry(c, index, &key, &len, &v) == BZON_OK; index++) {
+        bzon_cursor kc;
+        char num[24];
+        for (; index < n && bzon_cursor_map_entry_at(c, index, &kc, &v) == BZON_OK &&
+               tool_map_key_text(kc, num, &key, &len); index++) {
             if (shown >= x->items) {
                 printf("%8s %8s  %-30s  ... %llu more entr%s\n", "", "", "",
                        (unsigned long long)(n - index), n - index == 1 ? "y" : "ies");

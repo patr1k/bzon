@@ -22,7 +22,7 @@ extern "C" {
 #define BZON_VERSION_MAJOR 1
 #define BZON_VERSION_MINOR 0
 #define BZON_VERSION_PATCH 0
-#define BZON_VERSION_PRERELEASE "-rc3"
+#define BZON_VERSION_PRERELEASE "-rc4"
 
 /* Marks the public functions. BZON_SHARED is defined for a shared libbzon and the code
  * that uses it (the CMake target does both); BZON_BUILDING only inside the library. */
@@ -45,7 +45,7 @@ extern "C" {
 
 /* Layout version of the compiled almanac block (.bzal files, generated headers).
  * Bumped whenever the in-memory layout changes. */
-#define BZON_ALMANAC_LAYOUT_VERSION 3
+#define BZON_ALMANAC_LAYOUT_VERSION 4
 
 /* Alignment specifier usable from C11 and C++11. */
 #if defined(__cplusplus)
@@ -178,8 +178,10 @@ struct bzon_schema {
     /* BZON_REF: the name of an entry in bzon_almanac_desc.defs */
     const char *ref;
 
-    /* BZON_MAP: the schema of every value (SPEC §6.6). Keys are always strings. */
+    /* BZON_MAP: the schema of every value (SPEC §6.6), and of the keys: a string, an
+     * integer type or an enum, or a BZON_REF to one. keys == NULL means strings. */
     const bzon_schema *values;
+    const bzon_schema *keys;
 };
 
 typedef struct bzon_def {
@@ -444,17 +446,37 @@ BZON_API bzon_status bzon_cursor_index (bzon_cursor arr, uint64_t index, bzon_cu
 /* Elements of an array or entries of a map; 0 for other types or on error. */
 BZON_API uint64_t    bzon_cursor_count (bzon_cursor arr);
 
-/* Maps (SPEC §6.6). Keys are UTF-8 bytes, compared bytewise, and may contain NUL.
- * bzon_cursor_map_get finds a key by binary search: O(log N) key comparisons, and no
- * value is touched. BZON_E_NOT_FOUND if the map has no such key.
- * bzon_cursor_map_entry reads entry `index` (0 <= index < bzon_cursor_count) in O(1);
- * entries are in ascending key order. `*key` points into the container and is NOT
- * NUL-terminated. `key`, `key_len` and `value` may each be NULL. BZON_E_RANGE past the
- * end. */
-BZON_API bzon_status bzon_cursor_map_get  (bzon_cursor map, const char *key, size_t key_len,
-                                           bzon_cursor *out);
-BZON_API bzon_status bzon_cursor_map_entry(bzon_cursor map, uint64_t index, const char **key,
-                                           size_t *key_len, bzon_cursor *value);
+/* Maps (SPEC §6.6). Lookups are binary searches: O(log N) key comparisons, and no value
+ * is touched. BZON_E_NOT_FOUND if the map has no such key.
+ *
+ * bzon_cursor_map_get takes the key as text and works on every map. String keys are
+ * UTF-8 bytes, compared bytewise, and may contain NUL. For a map with integer keys the
+ * text is the number in canonical decimal ("300", "-5"), and for enum keys the value's
+ * name; any other text is not found. bzon_cursor_key and bzon_cursor_path do the same.
+ *
+ * bzon_cursor_map_get_int and _uint look up a typed key by number with no parsing: an
+ * integer key by value, an enum key by its index (a constant from a generated header).
+ * A number the key type cannot hold is not found. BZON_E_TYPE on a string-keyed map. */
+BZON_API bzon_status bzon_cursor_map_get     (bzon_cursor map, const char *key, size_t key_len,
+                                              bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_map_get_int (bzon_cursor map, int64_t key, bzon_cursor *out);
+BZON_API bzon_status bzon_cursor_map_get_uint(bzon_cursor map, uint64_t key, bzon_cursor *out);
+
+/* Entry `index` (0 <= index < bzon_cursor_count) in O(1); BZON_E_RANGE past the end.
+ * Entries are in ascending key order: bytewise for strings, numeric for integers, by
+ * index for enums.
+ *
+ * bzon_cursor_map_entry_at gives the key as a cursor of the map's key type, to read
+ * with bzon_cursor_string, bzon_cursor_int, bzon_cursor_uint or bzon_cursor_enum. It
+ * works on every map. `key` and `value` may each be NULL.
+ *
+ * bzon_cursor_map_entry is the shortcut for string keys: `*key` points into the
+ * container and is NOT NUL-terminated. `key`, `key_len` and `value` may each be NULL.
+ * BZON_E_TYPE on a map with typed keys. */
+BZON_API bzon_status bzon_cursor_map_entry_at(bzon_cursor map, uint64_t index, bzon_cursor *key,
+                                              bzon_cursor *value);
+BZON_API bzon_status bzon_cursor_map_entry   (bzon_cursor map, uint64_t index, const char **key,
+                                              size_t *key_len, bzon_cursor *value);
 
 /* RFC 6901 JSON pointer from c, e.g. "/41/firstName". "" is c itself. A segment names a
  * property, an array index or a map key. */

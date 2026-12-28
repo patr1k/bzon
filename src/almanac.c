@@ -279,8 +279,8 @@ static void check_fields(ctx *c, const bzon_schema *s) {
     else if ((s->has_length || s->max_length) && !sized && t != BZON_MAP)
         fail(c, BZON_E_ALMANAC, "`length`/`max_length` apply only to string, blob and array, not %s",
              type_name(t));
-    else if (s->values && t != BZON_MAP)
-        fail(c, BZON_E_ALMANAC, "`values` applies only to map, not %s", type_name(t));
+    else if ((s->values || s->keys) && t != BZON_MAP)
+        fail(c, BZON_E_ALMANAC, "`%s` applies only to map, not %s", s->values ? "values" : "keys", type_name(t));
     else if (s->compress && t != BZON_STRING && t != BZON_BLOB)
         fail(c, BZON_E_ALMANAC, "`compress` applies only to string and blob, not %s", type_name(t));
     else if ((s->properties || s->property_count) && t != BZON_OBJECT)
@@ -394,13 +394,54 @@ static void build_array(ctx *c, uint32_t off, const bzon_schema *s) {
     }
 }
 
-/* The values schema goes in `items`. Keys are strings and need no node. */
+static bool key_type_ok(bzon_type t) {
+    return t == BZON_STRING || t == BZON_ENUM || (t >= BZON_U8 && t <= BZON_S64);
+}
+
+/* A map key is a string, an integer or an enum, by itself or through `$ref`, and never
+ * nullable (SPEC §6.6). The path is at the keys schema. */
+static void check_key_schema(ctx *c, const bzon_schema *k) {
+    const char *first = NULL;
+    for (size_t hops = 0; k; hops++) {
+        if (k->nullable) {
+            fail(c, BZON_E_ALMANAC, "map keys cannot be nullable");
+            return;
+        }
+        if (k->type != BZON_REF) break;
+        if (!first) first = k->ref;
+        const bzon_schema *next = NULL;
+        for (size_t i = 0; k->ref && i < c->desc->def_count; i++)
+            if (strcmp(c->desc->defs[i].name, k->ref) == 0) next = c->desc->defs[i].schema;
+        if (!next || hops > c->desc->def_count) return;   /* reported when the node is built or resolved */
+        k = next;
+    }
+    if (!k) return;
+    if (!key_type_ok(k->type)) {
+        if (first)
+            fail(c, BZON_E_ALMANAC, "map keys must be strings, integers or an enum, but \"%s\" is %s", first,
+                 type_name(k->type));
+        else
+            fail(c, BZON_E_ALMANAC, "map keys must be strings, integers or an enum, not %s", type_name(k->type));
+    } else if (k->has_length || k->max_length || k->compress) {
+        fail(c, BZON_E_ALMANAC, "`length`, `max_length` and `compress` do not apply to map keys");
+    }
+}
+
+/* The key schema goes in `list` (a string node if the description gives none) and the
+ * values schema in `items`. */
 static void build_map(ctx *c, uint32_t off, const bzon_schema *s) {
+    static const bzon_schema string_key = { .type = BZON_STRING };
     if (!s->values) {
         fail(c, BZON_E_ALMANAC, "map needs `values`");
         return;
     }
     size_t saved = c->path.len;
+    path_raw(c, "/keys");
+    if (s->keys) check_key_schema(c, s->keys);
+    uint32_t key = build(c, s->keys ? s->keys : &string_key);
+    if (c->status != BZON_OK) return;
+    AT(c, bzal_node, off)->list = key;
+    path_restore(c, saved);
     path_raw(c, "/values");
     uint32_t child = build(c, s->values);
     if (c->status != BZON_OK) return;
@@ -805,11 +846,19 @@ static uint32_t fp_node(ctx *c, uint32_t crc, uint32_t off) {
         crc = fp_int(crc, i, 4);
         break;
     }
-    case BZON_MAP:
-        /* The key type comes first. Only strings exist, but a later key type then
-         * needs no second encoding. */
-        crc = fp_node(c, fp_int(crc, BZON_STRING, 1), n->items);
+    case BZON_MAP: {
+        /* The key type as it resolves: a `$ref` there is only a way to write it. */
+        const bzal_node *k = AT(c, bzal_node, n->list);
+        if (k->type == BZON_REF) k = AT(c, bzal_node, k->items);
+        crc = fp_int(crc, k->type, 1);
+        if (k->type == BZON_ENUM) {
+            const uint32_t *vals = AT(c, uint32_t, k->list);
+            crc = fp_int(crc, k->count, 4);
+            for (uint32_t i = 0; i < k->count; i++) crc = fp_str(c, crc, vals[i]);
+        }
+        crc = fp_node(c, crc, n->items);
         break;
+    }
     default:
         break;
     }

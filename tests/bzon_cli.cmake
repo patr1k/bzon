@@ -150,6 +150,27 @@ run(0 "\\.\\.\\. 3 more entries\n" "^$" inspect -a "${MA}" "${WORK}/m.bzon" --it
 run(1 "^$" "atlas_bad\\.json:1:[0-9]+: error: 70000 does not fit in u16 \\(at /stats/a~1b\\)"
     encode -a "${MA}" "${WORK}/atlas_bad.json" -o "${WORK}/x.bzon")
 
+# Maps with integer and enum keys: numeric order, keys as text in JSON and in pointers.
+set(RA "${SRC}/tests/data/registry.almanac.json")
+run(0 "^$" "^$" encode -a "${RA}" "${SRC}/tests/data/registry.json" -o "${WORK}/r.bzon")
+run(0 "^{\"entities\":{\"0\":{\"name\":\"zero\"},\"7\":{\"name\":\"hero\"},\"300\":.*\"offsets\":{\"-128\":\"min\",\"-1\":\"neg\",\"0\":\"zero\",\"5\":\"five\",\"127\":\"max\"},\"resist\":{\"fire\":1.5,\"poison\":0.5}"
+    "^$" decode -a "${RA}" "${WORK}/r.bzon")
+run(0 "^$" "^$" decode -a "${RA}" "${WORK}/r.bzon" -o "${WORK}/r.json")
+run(0 "^$" "^$" encode -a "${RA}" "${WORK}/r.json" -o "${WORK}/r2.bzon")
+same("${WORK}/r.bzon" "${WORK}/r2.bzon")
+run(0 "valid \\(" "^$" validate -a "${RA}" "${WORK}/r.bzon" --utf8)
+run(0 "^\"bat\"\n$" "^$" get -a "${RA}" "${WORK}/r.bzon" /entities/300/name)
+run(0 "^\"min\"\n$" "^$" get -a "${RA}" "${WORK}/r.bzon" /offsets/-128)
+run(0 "^0.5\n$" "^$" get -a "${RA}" "${WORK}/r.bzon" /resist/poison)
+run(0 "^false\n$" "^$" get -a "${RA}" "${WORK}/r.bzon" /big/18446744073709551615/-1)
+run(1 "^$" "/entities/0300: no such value" get -a "${RA}" "${WORK}/r.bzon" /entities/0300)
+run(1 "^$" "/resist/ice: no such value" get -a "${RA}" "${WORK}/r.bzon" /resist/ice)
+run(0 " /entities +map, 4 entries, u32 keys, value table \\(key 1\\)\n.* /entities/300/hp +u16 7 \\(key 3\\)\n.* /offsets +map, 5 entries, s8 keys, value table \\(key 4\\)\n.* /offsets/-128 +string, 3 bytes \"min\"\n.* /resist +map, 2 entries, enum keys, packed values \\(key 5\\)\n.* /resist/poison +f32 0.5\n.* /names +map, 2 entries, packed values \\(key 10\\)\n.*\nvalid\n$"
+    "^$" inspect -a "${RA}" "${WORK}/r.bzon")
+file(WRITE "${WORK}/reg_bad.json" "{\"entities\": {\"7\": {\"name\": \"a\"}, \"007\": {\"name\": \"b\"}}}")
+run(1 "^$" "reg_bad\\.json:1:[0-9]+: error: map key is not an unsigned integer in plain decimal \\(like \"42\"\\) \\(at /entities/007\\)"
+    encode -a "${RA}" "${WORK}/reg_bad.json" -o "${WORK}/x.bzon")
+
 # Usage errors.
 run(2 "" "unknown command frob" frob)
 run(2 "" "needs -a ALMANAC" decode "${WORK}/e.bzon")

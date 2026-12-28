@@ -292,12 +292,25 @@ static bool compress_value(enc *c, const frame *f, const bzal_node *t, const bzo
     return true;
 }
 
-static int member_cmp(const bzv_member *m, uint32_t x, uint32_t y) {
-    return bzr_key_cmp(m[x].key, m[x].key_len, m[y].key, m[y].key_len);
+/* Order of two members of a map: by key bytes, or for typed keys (kn != NULL) by the
+ * numbers their keys stand for, which were checked to parse. */
+typedef struct key_order {
+    const bzon_almanac *a;
+    const bzal_node    *kn;
+    const bzv_member   *m;
+} key_order;
+
+static int member_cmp(const key_order *k, uint32_t x, uint32_t y) {
+    const bzv_member *m = k->m;
+    if (!k->kn) return bzr_key_cmp(m[x].key, m[x].key_len, m[y].key, m[y].key_len);
+    rd_key kx = { false, 0 }, ky = { false, 0 };
+    (void)bzr_key_parse(k->a, k->kn, m[x].key, m[x].key_len, &kx);
+    (void)bzr_key_parse(k->a, k->kn, m[y].key, m[y].key_len, &ky);
+    return bzr_tkey_cmp(kx, ky);
 }
 
 /* Heap sort of member indices by key: in place, and O(n log n) whatever the input. */
-static void sort_members(const bzv_member *m, uint32_t *o, size_t n) {
+static void sort_members(const key_order *m, uint32_t *o, size_t n) {
     for (size_t start = n / 2, end = n; end > 1;) {
         if (start > 0) {
             start--;
@@ -318,8 +331,9 @@ static void sort_members(const bzv_member *m, uint32_t *o, size_t n) {
 }
 
 /* Queue the member indices of map value `v` in key order (SPEC §6.6); *at is where the
- * run starts in c->ord. An object never holds the same key twice, so the order is strict. */
-static bool map_order(enc *c, const frame *f, const bzon_value *v, size_t *at) {
+ * run starts in c->ord. An object never holds the same key twice, and the text form of a
+ * typed key is unique, so the order is strict. `kn` is the key type, NULL for strings. */
+static bool map_order(enc *c, const frame *f, const bzon_value *v, const bzal_node *kn, size_t *at) {
     size_t n = v->u.obj.count;
     *at = c->on;
     if (n == 0) return true;
@@ -337,13 +351,13 @@ static bool map_order(enc *c, const frame *f, const bzon_value *v, size_t *at) {
         c->ocap = ncap;
     }
     uint32_t *o = c->ord + c->on;
-    const bzv_member *m = v->u.obj.m;
+    key_order ko = { c->a, kn, v->u.obj.m };
     bool sorted = true;
     for (size_t i = 0; i < n; i++) {
         o[i] = (uint32_t)i;   /* an object has fewer than 2^32 members */
-        if (i && sorted && member_cmp(m, (uint32_t)(i - 1), (uint32_t)i) > 0) sorted = false;
+        if (i && sorted && member_cmp(&ko, (uint32_t)(i - 1), (uint32_t)i) > 0) sorted = false;
     }
-    if (!sorted) sort_members(m, o, n);
+    if (!sorted) sort_members(&ko, o, n);
     *at = c->on;
     c->on += n;
     return true;
@@ -470,25 +484,40 @@ static bool size_payload(enc *c, const frame *f, const bzon_value *v, const bzal
         if (depth >= c->max_depth)
             return fail(c, f, BZON_E_LIMIT, "nesting is deeper than %u", c->max_depth);
         size_t n = v->u.obj.count, at;
-        if (!map_order(c, f, v, &at)) return false;
         const bzal_node *vn = bzal_node_at(c->a, t->items);
-        bool packed = (t->flags & BZAL_F_PACKED) != 0;
+        const bzal_node *kn = bzal_map_key(c->a, t);
+        bool packed = (t->flags & BZAL_F_PACKED) != 0, typed = kn->type != BZON_STRING;
+        /* Keys are checked before they are sorted: typed keys sort by what they parse to. */
+        for (size_t i = 0; i < n; i++) {
+            const bzv_member *m = &v->u.obj.m[i];
+            frame ef = { f, m->key, m->key_len, true };
+            rd_key k;
+            int r = typed ? bzr_key_parse(c->a, kn, m->key, m->key_len, &k) : BZR_KEY_OK;
+            if (r == BZR_KEY_RANGE)
+                return fail(c, &ef, BZON_E_RANGE, "map key does not fit in %s", type_name(kn->type));
+            if (r == BZR_KEY_BAD && kn->type == BZON_ENUM)
+                return fail(c, &ef, BZON_E_TYPE, "map key is not one of the enum values");
+            if (r == BZR_KEY_BAD)
+                return fail(c, &ef, BZON_E_TYPE, "map key is not %s integer in plain decimal (like \"42\")",
+                            type_name(kn->type)[0] == 'u' ? "an unsigned" : "an");
+            if (!typed && !bzon_utf8_valid(m->key, m->key_len))
+                return fail(c, &ef, BZON_E_TYPE, "map key is not valid UTF-8");
+        }
+        if (!map_order(c, f, v, typed ? kn : NULL, &at)) return false;
         lin keys = { 0, 0 }, vals = { 0, 0 };
         for (size_t i = 0; i < n; i++) {
             const bzv_member *m = &v->u.obj.m[c->ord[at + i]];   /* c->ord may move below */
             frame ef = { f, m->key, m->key_len, true };
             lin e;
-            if (!bzon_utf8_valid(m->key, m->key_len))
-                return fail(c, &ef, BZON_E_TYPE, "map key is not valid UTF-8");
-            if (!add(c, f, &keys, m->key_len, 0) ||
+            if (!add(c, f, &keys, typed ? kn->size : m->key_len, 0) ||
                 !size_value(c, &ef, m->val, vn, depth + 1, false, &e) ||
                 !add(c, f, &vals, e.a, e.b))
                 return false;
         }
         note_field(c, (lin){ n, 0 });                       /* N */
-        note_field(c, keys);                                /* kend[] entries, at most this */
+        if (!typed) note_field(c, keys);                    /* kend[] entries, at most this */
         if (!packed) note_field(c, vals);                   /* vend[] entries */
-        return add(c, f, p, keys.a, 1 + (uint64_t)n * (packed ? 1u : 2u)) &&
+        return add(c, f, p, keys.a, 1 + (uint64_t)n * ((typed ? 0u : 1u) + (packed ? 0u : 1u))) &&
                add(c, f, p, vals.a, vals.b);
     }
     case BZON_REF:
@@ -620,12 +649,19 @@ static void write_payload(enc *c, const bzon_value *v, const bzal_node *t) {
         c->oi += n;
         const bzv_member *m = v->u.obj.m;
         const bzal_node *vn = bzal_node_at(c->a, t->items);
-        bool packed = (t->flags & BZAL_F_PACKED) != 0;
+        const bzal_node *kn = bzal_map_key(c->a, t);
+        bool packed = (t->flags & BZAL_F_PACKED) != 0, typed = kn->type != BZON_STRING;
         put(c, n, c->w);
-        size_t ktable = c->pos, vtable = ktable + n * w;
-        c->pos += n * w * (packed ? 1u : 2u);
+        size_t ktable = c->pos, vtable = typed ? ktable : ktable + n * w;
+        c->pos += n * w * ((typed ? 0u : 1u) + (packed ? 0u : 1u));
         size_t region = c->pos;
         for (size_t i = 0; i < n; i++) {
+            if (typed) {   /* a packed column of numbers: no key table */
+                rd_key k = { false, 0 };
+                (void)bzr_key_parse(c->a, kn, m[ord[i]].key, m[ord[i]].key_len, &k);
+                put(c, k.u, (unsigned)kn->size);
+                continue;
+            }
             put_bytes(c, m[ord[i]].key, m[ord[i]].key_len);
             bzon_put_le(c->out + ktable + i * w, c->pos - region, c->w);
         }

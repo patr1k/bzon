@@ -52,13 +52,17 @@ bzon_status bzr_array_info(const bzon_cursor *c, rd_array *ai, const char **why)
 bzon_status bzr_array_elem(const bzon_cursor *c, const rd_array *ai, uint64_t i, bzon_cursor *out,
                           const char **why);
 
-/* Layout of a map value (SPEC §6.6). The key table's last entry has been checked against
- * the map's size, and the value region against the count (packed) or the value table's
- * last entry. Other table entries are checked as they are read. */
+/* Layout of a map value (SPEC §6.6). The key region has been checked against the map's
+ * size (through the key table's last entry, or the count for typed keys), and the value
+ * region against the count (packed) or the value table's last entry. Other table
+ * entries are checked as they are read. */
 typedef struct rd_map {
     uint64_t       n;
     bool           packed;       /* values are fixed-size: no value table */
-    const uint8_t *ktable;       /* kend[0..n-1] */
+    unsigned       ksize;        /* typed keys: bytes per key; 0 for string keys */
+    bool           ksigned;      /* typed keys: a signed integer type */
+    const bzal_node *knode;      /* the key type: string, integer or enum */
+    const uint8_t *ktable;       /* kend[0..n-1]; NULL for typed keys */
     const uint8_t *vtable;       /* vend[0..n-1], NULL if packed */
     const uint8_t *keys;         /* key region */
     uint64_t       keys_size;
@@ -71,9 +75,34 @@ bzon_status bzr_map_key(const bzon_cursor *c, const rd_map *mi, uint64_t i, cons
                        uint64_t *len, const char **why);
 bzon_status bzr_map_value(const bzon_cursor *c, const rd_map *mi, uint64_t i, bzon_cursor *out,
                          const char **why);
-/* Binary search. BZON_E_NOT_FOUND if the key is absent. */
+/* Binary search of a string-keyed map. BZON_E_NOT_FOUND if the key is absent. */
 bzon_status bzr_map_find(const bzon_cursor *c, const rd_map *mi, const void *key, size_t len,
                         uint64_t *index, const char **why);
+
+/* A typed key as a number: a negative value has `neg` set and its two's complement in
+ * `u`. Enum keys are their index. */
+typedef struct rd_key {
+    bool     neg;
+    uint64_t u;
+} rd_key;
+
+static inline int bzr_tkey_cmp(rd_key a, rd_key b) {
+    if (a.neg != b.neg) return a.neg ? -1 : 1;
+    return (a.u > b.u) - (a.u < b.u);   /* same sign: two's complement keeps the order */
+}
+
+/* Key i of a map with typed keys, unchecked beyond its bounds (i < mi->n). */
+rd_key bzr_map_tkey(const rd_map *mi, uint64_t i);
+/* Binary search of a map with typed keys. */
+bzon_status bzr_map_find_tkey(const rd_map *mi, rd_key key, uint64_t *index);
+
+/* The text form of a typed key (SPEC §6.6): canonical decimal for integers, the value's
+ * name for enums. BZR_KEY_BAD: not that form, or no such enum value; BZR_KEY_RANGE: a
+ * number the key type cannot hold. */
+enum { BZR_KEY_OK, BZR_KEY_BAD, BZR_KEY_RANGE };
+int bzr_key_parse(const bzon_almanac *a, const bzal_node *knode, const char *s, size_t len, rd_key *out);
+/* Whether the number fits the integer key type, or is an index of the enum. */
+bool bzr_key_fits(const bzal_node *knode, rd_key k);
 /* Order of map keys: bytewise, and a key sorts before any longer key it is a prefix of. */
 int bzr_key_cmp(const void *a, size_t alen, const void *b, size_t blen);
 

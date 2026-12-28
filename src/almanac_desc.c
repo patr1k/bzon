@@ -159,9 +159,13 @@ static const bzon_schema *rd_node(rd *r, uint32_t off, unsigned depth) {
         s->ref = rd_str(r, n.ref_name, "$ref name");
         if (!s->ref && r->status == BZON_OK) bad(r, "$ref node %u has no target name", off);
         break;
-    case BZON_MAP:
+    case BZON_MAP: {
+        /* A plain string key node is what compiling `keys == NULL` builds. */
+        const bzon_schema *k = rd_node(r, n.list, depth + 1);
+        if (k && (k->type != BZON_STRING || k->description)) s->keys = k;
         s->values = rd_node(r, n.items, depth + 1);
         break;
+    }
     default:
         break;
     }

@@ -152,17 +152,45 @@ static bool walk_map(walker *k, const bzon_frame *f, const bzon_cursor *c, unsig
     if (k->mode == WALK_JSON) bzj_begin_object(k->jw);
     const uint8_t *prev = NULL;
     uint64_t prev_len = 0;
+    rd_key tprev = { false, 0 };
+    char num[24];
     for (uint64_t i = 0; i < mi.n; i++) {
-        const uint8_t *key;
+        const uint8_t *key, *stored;
         uint64_t len;
-        if (!check(k, f, c, bzr_map_key(c, &mi, i, &key, &len, &why), &why)) return false;
-        bzon_frame ef = { f, (const char *)key, (size_t)len, true };
+        if (!check(k, f, c, bzr_map_key(c, &mi, i, &stored, &len, &why), &why)) return false;
+        key = stored;
         bzon_cursor at = *c;
-        at.payload = key;   /* point errors about a key at the key */
-        if (i && bzr_key_cmp(prev, (size_t)prev_len, key, (size_t)len) >= 0)
+        at.payload = stored;   /* point errors about a key at the key */
+        if (mi.ksize) {
+            /* A typed key is named, in paths and in JSON, by its text form. */
+            rd_key tk = bzr_map_tkey(&mi, i);
+            int d = i ? bzr_tkey_cmp(tprev, tk) : -1;
+            tprev = tk;
+            if (mi.knode->type == BZON_ENUM && tk.u >= mi.knode->count) {
+                bzon_frame bf = { f, NULL, (size_t)i, false };
+                return wfail(k, &bf, &at, BZON_E_FORMAT, "malformed container: map key %llu is not a value of its enum",
+                             (unsigned long long)tk.u);
+            }
+            if (mi.knode->type == BZON_ENUM) {
+                uint32_t name = bzal_u32s(k->r->a, mi.knode->list)[tk.u];
+                key = (const uint8_t *)bzal_str(k->r->a, name);
+                len = bzal_str_len(k->r->a, name);
+            } else {
+                key = (const uint8_t *)num;
+                len = (uint64_t)(tk.neg ? snprintf(num, sizeof num, "%lld", (long long)(int64_t)tk.u)
+                                        : snprintf(num, sizeof num, "%llu", (unsigned long long)tk.u));
+            }
+            if (d >= 0) {
+                bzon_frame bf = { f, (const char *)key, (size_t)len, true };
+                return wfail(k, &bf, &at, BZON_E_FORMAT, "malformed container: map keys are %s",
+                             d == 0 ? "repeated" : "out of order");
+            }
+        }
+        bzon_frame ef = { f, (const char *)key, (size_t)len, true };
+        if (!mi.ksize && i && bzr_key_cmp(prev, (size_t)prev_len, key, (size_t)len) >= 0)
             return wfail(k, &ef, &at, BZON_E_FORMAT, "malformed container: map keys are %s",
                          prev_len == len && memcmp(prev, key, (size_t)len) == 0 ? "repeated" : "out of order");
-        if (k->utf8 && !bzon_utf8_valid(key, (size_t)len))
+        if (!mi.ksize && k->utf8 && !bzon_utf8_valid(key, (size_t)len))
             return wfail(k, &ef, &at, BZON_E_FORMAT, "malformed container: map key is not valid UTF-8");
         prev = key;
         prev_len = len;

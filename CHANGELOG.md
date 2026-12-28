@@ -4,6 +4,39 @@ Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver
 [docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
 version in container headers is separate, and is noted here when it changes.
 
+## 1.0.0-rc4 (2026-12-28)
+
+Fourth release candidate: maps can have integer and enum keys.
+
+### Format
+
+- A map's `keys` schema gives the type of its keys: `string` (the default), an integer
+  type or an enum, directly or through `$ref` (SPEC §6.6). Integer and enum keys are a
+  packed column of fixed-size values with no key table, sorted by value, or by index
+  for an enum.
+- In JSON and in JSON pointers such a key is text: an integer in plain decimal, an enum
+  value's name. The encoder rejects any other spelling of a number (`"007"`, `"+7"`),
+  so two texts never name one key.
+- The schema fingerprint of a map covers its key type. Maps with string keys keep the
+  fingerprints and the bytes that rc3 gave them; the format version stays `0x01`.
+
+### Added
+
+- `bzon_schema.keys`.
+- `bzon_cursor_map_get_int()` and `bzon_cursor_map_get_uint()`, lookups by number.
+  `bzon_cursor_map_get()`, `bzon_cursor_key()` and `bzon_cursor_path()` take the text
+  form of an integer or enum key.
+- `bzon_cursor_map_entry_at()`, which gives an entry's key as a cursor and works on every
+  map. `bzon_cursor_map_entry()` remains the shortcut for string keys.
+- Generated headers name an enum written in `keys` `PREFIX_<FIELD>_KEY_<VALUE>`.
+- `bzon inspect`, `bzonc --dump` and `ibzon` show the key type and the keys.
+- Fuzzing covers typed keys, through a seventh almanac.
+
+### Changed
+
+- `keys` on a map is no longer rejected as reserved.
+- `BZON_ALMANAC_LAYOUT_VERSION` is 4: regenerate `.bzal` files and generated headers.
+
 ## 1.0.0-rc3 (2026-12-27)
 
 Third release candidate: maps join 1.0, and `ibzon` joins the tools.
