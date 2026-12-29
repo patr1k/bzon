@@ -4,6 +4,16 @@ Notable changes to libbzon. Versions follow [Semantic Versioning](https://semver
 [docs/API.md](docs/API.md#versions-and-compatibility) says what that covers. The format
 version in container headers is separate, and is noted here when it changes.
 
+## 1.0.0 (2026-12-29)
+
+First stable release. The library and the format are the same as in 1.0.0-rc4; only the
+version changed. The format version is `0x01`, and the API is stable within 1.x. The
+sections below list what each release candidate changed.
+
+- `BZON_VERSION_PRERELEASE` is `""`, and `bzon_version()` gives `"1.0.0"`.
+- Generated headers name `bzonc 1.0.0` in their first line. `BZON_ALMANAC_LAYOUT_VERSION`
+  is still 4, so files generated with rc4 keep working.
+
 ## 1.0.0-rc4 (2026-12-28)
 
 Fourth release candidate: maps can have integer and enum keys.
